@@ -252,3 +252,63 @@ Não são utilizadas aproximações matemáticas.
 Avaliar um cenário convencional, no qual a restrição apresenta folga, e um cenário artificial com elevado teor de gordura, no qual a restrição se torna ativa.
 
 As soluções devem ser verificadas utilizando a função de restrição original do RuFaS.
+
+## 11. Restrições de cálcio e fósforo
+
+As restrições de minerais garantem que a oferta de cálcio e fósforo digestíveis seja suficiente para atender às exigências nutricionais dos animais.
+
+### Coeficientes de digestibilidade
+
+| Tipo de alimento | Cálcio | Fósforo |
+|---|---:|---:|
+| Forragem | 0,30 | 0,64 |
+| Concentrado | 0,60 | 0,70 |
+| Mineral | 0,95 | 0,80 |
+| Demais tipos | 0,00 | 0,00 |
+
+### Modelagem matemática
+
+**Cálcio:**
+
+Σ aᵢCa xᵢ ≥ RCa
+
+**Fósforo:**
+
+Σ aᵢP xᵢ ≥ max(RP, RP,processo)
+
+Os coeficientes aᵢCa e aᵢP representam a quantidade de mineral digestível fornecida por quilograma de matéria seca de cada ingrediente.
+
+### Análise de linearidade
+
+As funções originais de oferta de minerais são lineares e aditivas para ingredientes com identificadores únicos. Os coeficientes de digestibilidade dependem exclusivamente da classificação dos ingredientes.
+
+A seleção da maior exigência de fósforo não introduz não linearidade, pois os valores comparados são parâmetros conhecidos antes da resolução do problema.
+
+### Estratégia de implementação
+
+Os coeficientes nutricionais são obtidos diretamente das funções originais do NutritionSupplyCalculator, avaliando individualmente cada ingrediente com uma quantidade de referência igual a 1 kg de matéria seca.
+
+Essa estratégia evita duplicação de regras nutricionais e preserva a equivalência matemática com a implementação original, enquanto as funções permanecerem lineares e aditivas.
+
+### Rastreabilidade
+
+**Código original:**
+
+- `RationOptimizer.calcium_constraint()`
+- `RationOptimizer.phosphorus_constraint()`
+- `NutritionSupplyCalculator.calculate_calcium_supply()`
+- `NutritionSupplyCalculator.calculate_phosphorus_supply()`
+
+**Implementação desenvolvida:**
+
+- `otimizador_alimentar_linear.py`
+- `LinearRationOptimizer._add_mineral_constraints()`
+
+**Identificadores das restrições:**
+
+- `Calcium_Minimum`
+- `Phosphorus_Minimum`
+
+### Validação
+
+A validação contempla cenários em que as restrições possuem folga e cenários em que se tornam ativas, utilizando as funções originais do RuFaS para verificar as soluções encontradas pelo HiGHS.

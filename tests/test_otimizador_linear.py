@@ -18,18 +18,24 @@ feeds = [
         rufas_id=18,
         NDF=12.0,
         EE=4.0,
+        calcium=0.03,
+        phosphorus=0.30,
         feed_type=FeedComponentType.CONC,
     ),
     SimpleNamespace(
         rufas_id=44,
         NDF=15.0,
         EE=2.0,
+        calcium=0.30,
+        phosphorus=0.65,
         feed_type=FeedComponentType.CONC,
     ),
     SimpleNamespace(
         rufas_id=50,
         NDF=42.0,
         EE=3.0,
+        calcium=0.35,
+        phosphorus=0.25,
         feed_type=FeedComponentType.FORAGE,
     ),
 ]
@@ -51,7 +57,10 @@ ration_config = SimpleNamespace(
 
     # Exigência atual de matéria seca.
     animal_requirements=SimpleNamespace(
-        dry_matter=20.0,
+    dry_matter=20.0,
+    calcium=7.0,
+    phosphorus=20.0,
+    process_based_phosphorus=25.0,
     ),
 
     # Exigência inicial de matéria seca.
@@ -132,10 +141,10 @@ infeasible_config = SimpleNamespace(
 
 # Altera as exigências sem modificar a configuração original.
 infeasible_config.animal_requirements = SimpleNamespace(
-    dry_matter=50.0,
+    **vars(ration_config.animal_requirements)
 )
 
-infeasible_config.initial_dry_matter_requirement = 50.0
+infeasible_config.animal_requirements.dry_matter = 50.0
 
 # Executa a otimização do problema inviável.
 infeasible_result = optimizer.optimize(infeasible_config)
@@ -228,3 +237,124 @@ assert fat_margin >= -tolerance
 assert abs(fat_margin) <= tolerance
 
 print("Teste de gordura ativa aprovado!")
+
+# Validação dos minerais pelo otimizador original.
+original_calcium = RationOptimizer.calcium_constraint(
+    decision_vector,
+    ration_config,
+)
+
+original_phosphorus = RationOptimizer.phosphorus_constraint(
+    decision_vector,
+    ration_config,
+)
+
+print("\n--- VALIDAÇÃO DE MINERAIS ---")
+
+print("Restrição de cálcio:", original_calcium)
+print("Restrição de fósforo:", original_phosphorus)
+
+assert original_calcium >= -tolerance
+assert original_phosphorus >= -tolerance
+
+# Verifica também as folgas esperadas.
+assert abs(original_calcium - 0.798) <= tolerance
+assert abs(original_phosphorus - 1.366666666666667) <= tolerance
+
+print("Validação de minerais aprovada!")
+
+# Cria um cenário com maior exigência de cálcio.
+high_calcium_config = SimpleNamespace(
+    **vars(ration_config)
+)
+
+high_calcium_config.animal_requirements = SimpleNamespace(
+    **vars(ration_config.animal_requirements)
+)
+
+high_calcium_config.animal_requirements.calcium = 10.0
+
+# Executa a otimização.
+high_calcium_result = optimizer.optimize(
+    high_calcium_config
+)
+
+print("\n--- TESTE DE CÁLCIO ATIVO ---")
+print(high_calcium_result)
+
+assert high_calcium_result["status"] == "Optimal"
+
+# Converte a solução para o formato original do RuFaS.
+high_calcium_vector = np.array([
+    high_calcium_result["quantities"][feed.rufas_id]
+    for feed in high_calcium_config.feeds_used
+], dtype=float)
+
+calcium_margin = RationOptimizer.calcium_constraint(
+    high_calcium_vector,
+    high_calcium_config,
+)
+
+print("Folga de cálcio:", calcium_margin)
+
+assert abs(calcium_margin) <= tolerance
+
+print("Teste de cálcio ativo aprovado!")
+
+# Cria um cenário com maior exigência de cálcio.
+high_calcium_config = SimpleNamespace(
+    **vars(ration_config)
+)
+
+high_calcium_config.animal_requirements = SimpleNamespace(
+    **vars(ration_config.animal_requirements)
+)
+
+high_calcium_config.animal_requirements.calcium = 10.0
+
+# Executa a otimização.
+high_calcium_result = optimizer.optimize(
+    high_calcium_config
+)
+
+print("\n--- TESTE DE CÁLCIO ATIVO ---")
+print(high_calcium_result)
+
+assert high_calcium_result["status"] == "Optimal"
+
+# Cria um cenário com maior exigência de fósforo.
+high_phosphorus_config = SimpleNamespace(
+    **vars(ration_config)
+)
+
+high_phosphorus_config.animal_requirements = SimpleNamespace(
+    **vars(ration_config.animal_requirements)
+)
+
+high_phosphorus_config.animal_requirements.process_based_phosphorus = 30.0
+
+# Executa a otimização.
+high_phosphorus_result = optimizer.optimize(
+    high_phosphorus_config
+)
+
+print("\n--- TESTE DE FÓSFORO ATIVO ---")
+print(high_phosphorus_result)
+
+assert high_phosphorus_result["status"] == "Optimal"
+
+high_phosphorus_vector = np.array([
+    high_phosphorus_result["quantities"][feed.rufas_id]
+    for feed in high_phosphorus_config.feeds_used
+], dtype=float)
+
+phosphorus_margin = RationOptimizer.phosphorus_constraint(
+    high_phosphorus_vector,
+    high_phosphorus_config,
+)
+
+print("Folga de fósforo:", phosphorus_margin)
+
+assert abs(phosphorus_margin) <= tolerance
+
+print("Teste de fósforo ativo aprovado!")

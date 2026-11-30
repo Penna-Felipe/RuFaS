@@ -19,6 +19,10 @@ from RUFAS.data_structures.feed_storage_to_animal_connection import (
     FeedComponentType,
 )
 
+from RUFAS.biophysical.animal.nutrients.nutrition_supply_calculator import (
+    FeedInRation,
+    NutritionSupplyCalculator,
+)
 
 class LinearRationOptimizer:
     """
@@ -356,6 +360,109 @@ class LinearRationOptimizer:
             "Fat_Maximum",
         )
 
+    @staticmethod
+    def _add_mineral_constraints(
+        model: pulp.LpProblem,
+        variables: list[pulp.LpVariable],
+        ration_config: RationConfig,
+    ) -> None:
+        """
+        Adiciona as restrições de cálcio e fósforo.
+
+        Os coeficientes nutricionais são calculados
+        diretamente pelas funções originais do RuFaS,
+        considerando 1 kg de matéria seca por ingrediente.
+
+        Como as funções de oferta são lineares e aditivas,
+        essa representação não utiliza aproximações.
+        """
+
+        # Listas de coeficientes nutricionais.
+        # Unidade: gramas de mineral digestível por kg de MS.
+        calcium_coefficients = []
+        phosphorus_coefficients = []
+
+        # Calcula a contribuição nutricional unitária
+        # de cada ingrediente disponível.
+        for feed in ration_config.feeds_used:
+
+            # Representa 1 kg de matéria seca do ingrediente.
+            unit_feed = FeedInRation(
+                amount=1.0,
+                info=feed,
+            )
+
+            # Origem:
+            # NutritionSupplyCalculator.calculate_calcium_supply()
+            calcium_supply = (
+                NutritionSupplyCalculator.calculate_calcium_supply(
+                    [unit_feed]
+                )
+            )
+
+            # Origem:
+            # NutritionSupplyCalculator.calculate_phosphorus_supply()
+            phosphorus_supply = (
+                NutritionSupplyCalculator.calculate_phosphorus_supply(
+                    [unit_feed]
+                )
+            )
+
+            calcium_coefficients.append(calcium_supply)
+            phosphorus_coefficients.append(phosphorus_supply)
+
+        # Oferta total de cálcio digestível (g).
+        total_calcium = pulp.lpSum(
+            calcium_coefficients[i] * variables[i]
+            for i in range(len(variables))
+        )
+
+        # Oferta total de fósforo digestível (g).
+        total_phosphorus = pulp.lpSum(
+            phosphorus_coefficients[i] * variables[i]
+            for i in range(len(variables))
+        )
+
+        # Exigência de cálcio do animal (g).
+        calcium_requirement = (
+            ration_config.animal_requirements.calcium
+        )
+
+        # Preserva a regra original de seleção da
+        # maior exigência de fósforo.
+        phosphorus_requirement = max(
+            ration_config.animal_requirements.phosphorus,
+            ration_config.animal_requirements.process_based_phosphorus,
+        )
+
+        # RESTRIÇÃO DE CÁLCIO
+        #
+        # Origem:
+        # ration_optimizer.py ->
+        # RationOptimizer.calcium_constraint()
+        #
+        # Equação:
+        # somatório(a_i_ca * x_i) >= R_ca
+
+        model += (
+            total_calcium >= calcium_requirement,
+            "Calcium_Minimum",
+        )
+
+        # RESTRIÇÃO DE FÓSFORO
+        #
+        # Origem:
+        # ration_optimizer.py ->
+        # RationOptimizer.phosphorus_constraint()
+        #
+        # Equação:
+        # somatório(a_i_p * x_i) >= max(R_p, R_p_processo)
+
+        model += (
+            total_phosphorus >= phosphorus_requirement,
+            "Phosphorus_Minimum",
+        )
+
     def optimize(
         self,
         ration_config: RationConfig,
@@ -379,27 +486,32 @@ class LinearRationOptimizer:
         # Constrói o modelo matemático.
         model, variables = self._build_model(ration_config)
 
-        # Restrições de matéria seca.
+        # Matéria seca.
         self._add_dmi_constraints(
             model, variables, ration_config
         )
 
-        # Restrições de FDN mínima e máxima.
+        # FDN total.
         self._add_ndf_constraints(
             model, variables, ration_config
         )
 
-        # Restrição de FDN proveniente de forragens.
+        # FDN de forragens.
         self._add_forage_ndf_constraint(
             model, variables, ration_config
         )
 
-        # Restrição de gordura máxima.
+        # Gordura.
         self._add_fat_constraint(
             model, variables, ration_config
         )
 
-        # Executa o HiGHS.
+        # Cálcio e fósforo.
+        self._add_mineral_constraints(
+            model, variables, ration_config
+        )
+
+        # Executa a otimização.
         status = model.solve(self.solver)
 
         # Verifica se uma solução ótima foi encontrada.
