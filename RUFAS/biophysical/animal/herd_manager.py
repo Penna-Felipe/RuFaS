@@ -139,6 +139,8 @@ class HerdManager:
         AnimalCombination.GROWING_AND_CLOSE_UP: AnimalModuleConstants.DEFAULT_NUM_STALLS_FOR_GROWING_AND_CLOSE_UP_PEN,
     }
     ANIMAL_GROUPING_SCENARIO: AnimalGroupingScenario
+    # Backend padrão de otimização nutricional.
+    optimizer_backend: str = "slsqp"
 
     @classmethod
     def set_animal_grouping_scenario(cls, scenario: AnimalGroupingScenario) -> None:
@@ -239,6 +241,27 @@ class HerdManager:
         self.advance_purchase_allowance = AdvancePurchaseAllowance(sorted_purchased_allowances)
 
         self.formulation_interval = animal_config_data["ration"]["formulation_interval"]
+        # Recupera o backend de otimização definido
+        # na configuração nutricional do usuário.
+        #
+        # Caso o parâmetro não exista, utiliza
+        # o otimizador original do RuFaS.
+        self.optimizer_backend = animal_config_data[
+            "ration"
+        ].get(
+            "optimizer_backend",
+            "slsqp",
+        )
+
+        # Valida a configuração recebida.
+        if self.optimizer_backend not in (
+            "slsqp",
+            "highs",
+        ):
+            raise ValueError(
+                f"Backend de otimização inválido: "
+                f"{self.optimizer_backend}"
+            )
         nutrient_standard = NutrientStandard(config_data["nutrient_standard"])
         Animal.set_nutrient_standard(nutrient_standard)
         NutritionSupplyCalculator.nutrient_standard = nutrient_standard
@@ -1474,6 +1497,9 @@ class HerdManager:
                 first_parlor_processor=first_parlor_processor,
                 parlor_stream_name=parlor_stream_name,
                 manure_streams=manure_streams,
+
+                # Define o backend de otimização da baia.
+                optimizer_backend=self.optimizer_backend,
             )
 
             self.all_pens.append(pen)
@@ -1906,11 +1932,27 @@ class HerdManager:
         )
 
     def _find_pen_available_feeds(
-        self, all_available_feeds: list[Feed], user_defined_ration_feed_ids: list[RUFAS_ID]
+        self,
+        all_available_feeds: list[Feed],
+        user_defined_ration_feed_ids: list[RUFAS_ID],
     ) -> list[Feed]:
-        """Find the available feeds for the pen."""
-        return [feed for feed in all_available_feeds if feed.rufas_id in user_defined_ration_feed_ids]
+        """
+        Seleciona os ingredientes disponíveis para a baia
+        e garante a ordenação pelo identificador RuFaS.
+        """
 
+        # Seleciona os ingredientes permitidos para a baia.
+        pen_available_feeds = [
+            feed
+            for feed in all_available_feeds
+            if feed.rufas_id in user_defined_ration_feed_ids
+        ]
+
+        # Mantém a mesma ordem utilizada pelo otimizador.
+        return sorted(
+            pen_available_feeds,
+            key=lambda feed: feed.rufas_id,
+        )
     def formulate_rations(
         self,
         available_feeds: list[Feed],

@@ -140,7 +140,8 @@ class Pen:
         first_parlor_processor: str | None,
         parlor_stream_name: str | None,
         manure_streams: list[dict[str, str | float]],
-    ) -> None:
+        optimizer_backend: str = "slsqp",
+        ) -> None:
         self.id = pen_id
         self.pen_name = pen_name
         self.vertical_dist_to_parlor = vertical_dist_to_milking_parlor
@@ -164,7 +165,13 @@ class Pen:
             NutritionEvaluationResults.make_empty_evaluation_results()
         )
         self.allocated_feeds: set[Any] = set()
-        self.ration_optimizer = RationOptimizer()
+        # Inicializa o otimizador de dietas utilizando
+        # o backend selecionado para a baia.
+        #
+        # Por padrão, preserva o SLSQP original do RuFaS.
+        self.ration_optimizer = RationOptimizer(
+            optimizer_backend=optimizer_backend,
+        )
         self.om = OutputManager()
 
     @property

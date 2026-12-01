@@ -140,12 +140,46 @@ class RationOptimizer:
 
     """
 
-    def __init__(self) -> None:
-        """Initializes RationOptimizer object"""
+    def __init__(
+        self,
+        optimizer_backend: str = "slsqp",
+    ) -> None:
+        """
+        Inicializa o otimizador de dietas.
 
-        self.constraint_functions: list[Callable[[Any, Any], float]] = []
-        self.cow_constraints: list[dict[str, Callable[[Any, Any], float] | tuple[RationConfig] | str] | str] = []
-        self.heifer_constraints: list[dict[str, Callable[[Any, Any], float] | tuple[RationConfig] | str] | str] = []
+        Backends disponíveis:
+        - slsqp: otimizador original do RuFaS.
+        - highs: otimizador linear com PuLP.
+        """
+
+        if optimizer_backend not in ("slsqp", "highs"):
+            raise ValueError(
+                f"Backend inválido: {optimizer_backend}"
+            )
+
+        self.optimizer_backend = optimizer_backend
+
+        self.constraint_functions: list[
+            Callable[[Any, Any], float]
+        ] = []
+
+        self.cow_constraints: list[
+            dict[
+                str,
+                Callable[[Any, Any], float]
+                | tuple[RationConfig]
+                | str
+            ] | str
+        ] = []
+
+        self.heifer_constraints: list[
+            dict[
+                str,
+                Callable[[Any, Any], float]
+                | tuple[RationConfig]
+                | str
+            ] | str
+        ] = []
 
     def set_constraints(self, ration_config: RationConfig) -> None:
         """
@@ -259,9 +293,14 @@ class RationOptimizer:
 
         """
         ration: dict[str, float | str] = {}
-        for position_in_list in range(len(pen_available_feeds)):
-            kg_to_feed = solution.x[position_in_list]
-            ration[getattr(pen_available_feeds[position_in_list], "rufas_id")] = round(kg_to_feed, 6)
+
+        for position_in_list, feed in enumerate(pen_available_feeds):
+
+            # Preserva a precisão numérica da solução.
+            kg_to_feed = float(solution.x[position_in_list])
+
+            ration[feed.rufas_id] = kg_to_feed
+
         return ration
 
     @staticmethod
@@ -822,6 +861,116 @@ class RationOptimizer:
         """
         return float(sum(np.multiply(decision_vector, ration_config.price_list)))
 
+    def _attempt_linear_optimization(
+        self,
+        ration_config: RationConfig,
+        bounds: list[tuple[float, float]],
+        initial_decision_vector: npt.NDArray[np.float64],
+    ) -> OptimizeResult:
+        """
+        Executa o otimizador linear NRC utilizando
+        PuLP e HiGHS.
+
+        Converte o resultado para OptimizeResult,
+        preservando a interface utilizada pelo RuFaS.
+
+        Não utiliza o solver SLSQP.
+        """
+
+        # Importação local para evitar dependência circular.
+        from RUFAS.biophysical.animal.ration.otimizador_alimentar_linear import (
+            LinearRationOptimizer,
+        )
+        from RUFAS.biophysical.animal.ration.linear.diagnostics import (
+            select_diagnostic_candidate,
+        )
+
+        # 1. Preserva os limites efetivos dos ingredientes.
+        if len(bounds) != len(ration_config.feeds_used):
+            raise ValueError(
+                "Quantidade de limites incompatível "
+                "com os ingredientes disponíveis."
+            )
+
+        ration_config.feed_minimum_list = [
+            lower for lower, upper in bounds
+        ]
+
+        ration_config.feed_maximum_list = [
+            upper for lower, upper in bounds
+        ]
+
+        # 2. Inicializa nosso otimizador.
+        optimizer = LinearRationOptimizer()
+
+        # 3. Executa a otimização NRC.
+        result = optimizer.optimize_nrc(
+            ration_config=ration_config,
+            max_iterations=20,
+        )
+
+        # 4. Verifica se encontramos uma dieta aprovada.
+        success = (
+            result["status"] == "NutrientFeasible"
+        )
+
+        # Identifica a origem do vetor de decisão.
+        if success:
+
+            quantities = result["quantities"]
+            solution_source = "validated_solution"
+
+        else:
+
+            candidate = select_diagnostic_candidate(result)
+
+            if candidate is not None:
+
+                quantities = candidate["quantities"]
+                solution_source = "diagnostic_candidate"
+
+            else:
+
+                quantities = None
+                solution_source = "no_candidate"
+
+        # Converte as quantidades para o formato do RuFaS.
+        if quantities is not None:
+
+            decision_vector = np.array([
+                quantities[feed.rufas_id]
+                for feed in ration_config.feeds_used
+            ], dtype=float)
+
+            cost = self.objective(
+                decision_vector,
+                ration_config,
+            )
+
+        else:
+
+            # Mantém a interface do OptimizeResult,
+            # mas não representa uma solução encontrada.
+            decision_vector = initial_decision_vector.copy()
+
+            cost = None
+
+        # 7. Converte para o formato esperado pelo RuFaS.
+        return OptimizeResult(
+            x=decision_vector,
+            fun=cost,
+            success=success,
+            status=0 if success else 1,
+            message=result["status"],
+            nit=result["total_iterations"],
+
+            # Informações adicionais do nosso algoritmo.
+            optimizer_backend="highs",
+            solution_source=solution_source,
+            total_lp_solves=result["total_lp_solves"],
+            linear_result=result,
+        )
+    
     def attempt_optimization(
         self,
         nutrient_standard: NutrientStandard,
@@ -908,6 +1057,35 @@ class RationOptimizer:
 
         constraints_to_use = self._select_constraints(animal_combination)
 
+        # Verifica se nosso otimizador linear suporta
+        # a configuração nutricional atual.
+        from RUFAS.biophysical.animal.ration.linear.nrc.categories import (
+            SUPPORTED_CATEGORIES,
+        )
+
+        supports_linear_optimization = (
+            nutrient_standard is NutrientStandard.NRC
+            and animal_combination in SUPPORTED_CATEGORIES
+        )
+
+        # Seleciona nosso backend linear quando solicitado
+        # e quando a categoria nutricional é compatível.
+        if (
+            self.optimizer_backend == "highs"
+            and supports_linear_optimization
+        ):
+
+            optimized_ration_attempt = (
+                self._attempt_linear_optimization(
+                    ration_config=ration_config,
+                    bounds=bounds,
+                    initial_decision_vector=initial_decision_vector,
+                )
+            )
+
+            return optimized_ration_attempt, ration_config
+
+        # Otimizador original do RuFaS
         optimized_ration_attempt = minimize(
             self.objective,
             initial_decision_vector,
@@ -1160,6 +1338,23 @@ class RationOptimizer:
 
         """
         om = OutputManager()
+
+        # Não existe uma dieta candidata para avaliar.
+        if solution.get("solution_source") == "no_candidate":
+
+            om.add_log(
+                "Linear ration optimization failed",
+                (
+                    f"Pen {pen_id}: no diagnostic candidate available. "
+                    f"Optimization status: {solution.message}"
+                ),
+                {
+                    "class": self.__class__.__name__,
+                    "function": self.handle_failed_constraints.__name__,
+                },
+            )
+
+            return []
 
         constraints_failed_list = []
         if animal_combination == AnimalCombination.LAC_COW:

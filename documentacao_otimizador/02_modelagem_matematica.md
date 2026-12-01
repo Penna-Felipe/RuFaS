@@ -312,3 +312,26 @@ Essa estratégia evita duplicação de regras nutricionais e preserva a equival�
 ### Validação
 
 A validação contempla cenários em que as restrições possuem folga e cenários em que se tornam ativas, utilizando as funções originais do RuFaS para verificar as soluções encontradas pelo HiGHS.
+
+## 12. Abrangência das restrições minerais
+
+A biblioteca nutricional NRC utilizada pelo RuFaS contém informações sobre cálcio, fósforo, magnésio, potássio, sódio, cloro e enxofre.
+
+Entretanto, o otimizador original estabelece restrições explícitas de atendimento nutricional somente para cálcio e fósforo.
+
+A investigação do código identificou que o potássio participa dos cálculos de oferta nutricional e de excreção animal, sendo posteriormente utilizado pelo módulo de gerenciamento de dejetos.
+
+Não foram identificadas utilizações explícitas de magnésio, sódio, cloro e enxofre nas buscas realizadas no código do módulo animal.
+
+Para preservar a comparabilidade entre os métodos de otimização, o modelo de programação linear mantém o conjunto original de restrições nutricionais do RuFaS.
+
+A inclusão de exigências adicionais de minerais poderá ser investigada como uma extensão futura do modelo.
+
+### Referências internas
+
+- `NRC_comp.csv`
+- `nutrition_supply_calculator.py`
+- `nutrition_data_structures.py`
+- `manure_excretion_calculator.py`
+- `manure_manager.py`
+- `ration_optimizer.py`

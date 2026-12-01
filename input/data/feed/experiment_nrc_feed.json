@@ -1,0 +1,223 @@
+{
+    "feeds": [
+        {
+            "feed_type": 18,
+            "purchased_feed_cost": 0.8,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 44,
+            "purchased_feed_cost": 0.5,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 50,
+            "purchased_feed_cost": 0.01,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 95,
+            "purchased_feed_cost": 0.01,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 104,
+            "purchased_feed_cost": 0.01,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 110,
+            "purchased_feed_cost": 0.01,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 167,
+            "purchased_feed_cost": 2.6,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 202,
+            "purchased_feed_cost": 0.1,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 216,
+            "purchased_feed_cost": 0.1,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 230,
+            "purchased_feed_cost": 1.5,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        },
+        {
+            "feed_type": 231,
+            "purchased_feed_cost": 4.0,
+            "buffer": 0.15,
+            "runtime_purchase_allowance": 1000.0,
+            "advance_purchase_allowance": 1000000.0,
+            "planning_cycle_allowance": 1000.0
+        }
+    ],
+    "ration_formulation_parameters": {
+        "milk_reduction_maximum": 0.5,
+        "max_daily_feed_recalculations_per_year": 4,
+        "user_defined_ration_tolerance": 0.1
+    },
+    "rations": [
+        {
+            "animal_combination": "calf",
+            "intake_option": "set_DMI",
+            "intake_value": 3,
+            "feeds": [
+                {
+                    "feed_type": 202,
+                    "ration_percentage": 50.0
+                },
+                {
+                    "feed_type": 216,
+                    "ration_percentage": 50.0
+                }
+            ]
+        },
+        {
+            "animal_combination": "growing",
+            "intake_option": "predict_DMI",
+            "intake_value": null,
+            "feeds": [
+                {
+                    "feed_type": 44,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 50,
+                    "ration_percentage": 45.0
+                },
+                {
+                    "feed_type": 95,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 104,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 110,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 167,
+                    "ration_percentage": 13.0
+                },
+                {
+                    "feed_type": 230,
+                    "ration_percentage": 1.0
+                },
+                {
+                    "feed_type": 231,
+                    "ration_percentage": 1.0
+                }
+            ]
+        },
+        {
+            "animal_combination": "close_up",
+            "intake_option": "predict_DMI",
+            "intake_value": null,
+            "feeds": [
+                {
+                    "feed_type": 44,
+                    "ration_percentage": 5.0
+                },
+                {
+                    "feed_type": 50,
+                    "ration_percentage": 40.0
+                },
+                {
+                    "feed_type": 95,
+                    "ration_percentage": 15.0
+                },
+                {
+                    "feed_type": 104,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 110,
+                    "ration_percentage": 15.0
+                },
+                {
+                    "feed_type": 167,
+                    "ration_percentage": 13.0
+                },
+                {
+                    "feed_type": 230,
+                    "ration_percentage": 1.0
+                },
+                {
+                    "feed_type": 231,
+                    "ration_percentage": 1.0
+                }
+            ]
+        },
+        {
+            "animal_combination": "lac_cow",
+            "intake_option": "predict_DMI",
+            "intake_value": null,
+            "feeds": [
+                {
+                    "feed_type": 18,
+                    "ration_percentage": 10.0
+                },
+                {
+                    "feed_type": 44,
+                    "ration_percentage": 25.0
+                },
+                {
+                    "feed_type": 50,
+                    "ration_percentage": 45.0
+                },
+                {
+                    "feed_type": 167,
+                    "ration_percentage": 18.0
+                },
+                {
+                    "feed_type": 230,
+                    "ration_percentage": 1.0
+                },
+                {
+                    "feed_type": 231,
+                    "ration_percentage": 1.0
+                }
+            ]
+        }
+    ]
+}

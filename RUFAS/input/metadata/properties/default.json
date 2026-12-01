@@ -928,6 +928,12 @@
         "type": "number",
         "minimum": 1,
         "default": 250
+      },
+      "optimizer_backend": {
+      "description": "Optimization backend used for ration formulation. SLSQP uses the original nonlinear optimizer. HiGHS uses the sequential linear programming optimizer implemented with PuLP for supported NRC animal categories.",
+      "type": "string",
+      "default": "slsqp",
+      "pattern": "^(slsqp|highs)$"
       }
     },
     "pen_information": {
