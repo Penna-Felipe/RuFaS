@@ -1,6 +1,6 @@
 {
     "start_date": "2013:1",
-    "end_date": "2013:3",
+    "end_date": "2013:1",
     "set_seed": true,
     "simulation_type": "animals_only",
     "nutrient_standard": "NRC",
