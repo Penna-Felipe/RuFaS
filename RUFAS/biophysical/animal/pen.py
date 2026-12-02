@@ -34,6 +34,7 @@ from RUFAS.input_manager import InputManager
 
 from RUFAS.biophysical.animal.ration.ration_optimizer import RationOptimizer, RationConfig
 from RUFAS.output_manager import OutputManager
+from RUFAS.units import MeasurementUnits
 
 om = OutputManager()
 
@@ -1110,13 +1111,21 @@ class Pen:
         while True:
             num_attempts += 1
             solution, ration_config = self._attempt_formulation(
-                is_ration_defined_by_user,
-                pen_available_feeds,
-                temperature,
-                previous_ration,
-                current_dmi_requirement,
-                initial_protein_requirement,
+            is_ration_defined_by_user,
+            pen_available_feeds,
+            temperature,
+            previous_ration,
+            current_dmi_requirement,
+            initial_protein_requirement,
             )
+
+            # Registra o desempenho de cada tentativa.
+            self._report_optimization_metrics(
+                solution=solution,
+                simulation_day=simulation_day,
+                attempt_number=num_attempts,
+            )
+
             if solution.success:
                 return solution
 
@@ -1163,6 +1172,67 @@ class Pen:
 
             if self._handle_lactation_failure_in_loop(is_ration_defined_by_user, info_map):
                 return solution
+
+    def _report_optimization_metrics(
+        self,
+        solution: OptimizeResult,
+        simulation_day: int,
+        attempt_number: int,
+    ) -> None:
+        """
+        Registra as métricas computacionais de cada
+        tentativa de otimização da dieta.
+
+        Os tempos são expressos em segundos.
+        """
+
+        # Verifica se o resultado possui as métricas
+        # de instrumentação computacional.
+        if not hasattr(solution, "optimization_time"):
+            return
+        metrics = {
+            "simulation_day": simulation_day,
+            "pen_id": self.id,
+            "animal_combination": self.animal_combination.name,
+            "attempt_number": attempt_number,
+            "backend_used": solution["backend_used"],
+            "preparation_time": float(
+                solution["preparation_time"]
+            ),
+            "solver_time": float(
+                solution["solver_time"]
+            ),
+            "optimization_time": float(
+                solution["optimization_time"]
+            ),
+            "optimization_success": bool(
+                solution.success
+            ),
+        }
+
+        units = {
+        "simulation_day": MeasurementUnits.SIMULATION_DAY,
+        "pen_id": MeasurementUnits.UNITLESS,
+        "animal_combination": MeasurementUnits.UNITLESS,
+        "attempt_number": MeasurementUnits.UNITLESS,
+        "backend_used": MeasurementUnits.UNITLESS,
+        "preparation_time": MeasurementUnits.SECONDS,
+        "solver_time": MeasurementUnits.SECONDS,
+        "optimization_time": MeasurementUnits.SECONDS,
+        "optimization_success": MeasurementUnits.UNITLESS,
+        }
+
+        info_map = {
+            "class": self.__class__.__name__,
+            "function": self._report_optimization_metrics.__name__,
+            "units": units,
+        }
+
+        om.add_variable(
+            f"optimization_metrics_for_pen_{self.id}",
+            metrics,
+            info_map,
+        )
 
     def _maybe_increased_dmi_for_retry(
         self,

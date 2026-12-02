@@ -208,3 +208,117 @@ def validate_protein_constraints(
     )
 
     return feasible, margins
+
+def evaluate_protein_approximation(
+    ration_config: RationConfig,
+    quantities: dict[int, float],
+    protein_coefficients: tuple[
+        list[float],
+        list[float],
+        list[float],
+        list[float],
+    ],
+) -> dict[str, float | str]:
+    """
+    Compara a oferta proteica calculada pela aproximação
+    linear com a oferta das equações originais do NRC.
+
+    Todos os valores proteicos são expressos em g/dia.
+    """
+
+    # Constrói o vetor da dieta encontrada.
+    decision_vector = np.array([
+        quantities[feed.rufas_id]
+        for feed in ration_config.feeds_used
+    ], dtype=float)
+
+    tdn, rdp, rup, endogenous = protein_coefficients
+
+    # Calcula as ofertas utilizando os coeficientes fixos.
+    microbial_tdn = float(
+        np.dot(tdn, decision_vector)
+    )
+
+    microbial_rdp = float(
+        np.dot(rdp, decision_vector)
+    )
+
+    digestible_rup = float(
+        np.dot(rup, decision_vector)
+    )
+
+    endogenous_protein = float(
+        np.dot(endogenous, decision_vector)
+    )
+
+    # Identifica o regime proteico limitante.
+    protein_case = (
+        "tdn"
+        if microbial_tdn <= microbial_rdp
+        else "rdp"
+    )
+
+    # Calcula a oferta proteica linear.
+    linear_supply = (
+        0.64 * min(microbial_tdn, microbial_rdp)
+        + digestible_rup
+        + endogenous_protein
+    )
+
+    # Recupera os limites nutricionais.
+    minimum_protein = (
+        ration_config.animal_requirements.metabolizable_protein
+    )
+
+    maximum_protein = (
+        ration_config.initial_protein_requirement
+        * AnimalModuleConstants.PROTEIN_UPPER_LIMIT_FACTOR
+    )
+
+    # Recupera a margem original da restrição inferior.
+    original_lower_margin = (
+        RationOptimizer.protein_constraint_lower(
+            decision_vector,
+            ration_config,
+        )
+    )
+
+    # Reconstrói a oferta original a partir da margem.
+    original_supply = (
+        minimum_protein + original_lower_margin
+    )
+
+    # Calcula o erro da aproximação.
+    approximation_error = (
+        original_supply - linear_supply
+    )
+
+    return {
+        "protein_case": protein_case,
+
+        "minimum_protein": float(minimum_protein),
+        "maximum_protein": float(maximum_protein),
+
+        "linear_supply": float(linear_supply),
+        "original_supply": float(original_supply),
+
+        "approximation_error": float(
+            approximation_error
+        ),
+
+        "linear_lower_margin": float(
+            linear_supply - minimum_protein
+        ),
+
+        "original_lower_margin": float(
+            original_supply - minimum_protein
+        ),
+
+        "linear_upper_margin": float(
+            maximum_protein - linear_supply
+        ),
+
+        "original_upper_margin": float(
+            maximum_protein - original_supply
+        ),
+    }

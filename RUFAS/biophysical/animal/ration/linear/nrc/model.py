@@ -27,6 +27,12 @@ def build_nrc_model(
     reference_quantities: dict[int, float],
     energy_case: str,
     protein_case: str,
+    protein_coefficients: tuple[
+        list[float],
+        list[float],
+        list[float],
+        list[float],
+    ] | None = None,
 ) -> tuple[pulp.LpProblem, list[pulp.LpVariable]]:
     """
     Constrói o modelo linear NRC utilizando coeficientes
@@ -41,10 +47,14 @@ def build_nrc_model(
         reference_quantities,
     )
 
-    protein_coefficients = calculate_protein_coefficients(
-        ration_config,
-        reference_quantities,
-    )
+    # Calcula os coeficientes proteicos caso não tenham
+    # sido fornecidos pelo algoritmo de otimização.
+    if protein_coefficients is None:
+
+        protein_coefficients = calculate_protein_coefficients(
+            ration_config,
+            reference_quantities,
+        )
 
     # Constrói o modelo básico.
     model, variables = build_base_model(ration_config)

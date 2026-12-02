@@ -9,6 +9,7 @@ from RUFAS.biophysical.animal.ration.ration_manager import RationManager
 from RUFAS.units import MeasurementUnits
 from RUFAS.general_constants import GeneralConstants
 from RUFAS.biophysical.animal.animal_module_constants import AnimalModuleConstants
+from time import perf_counter
 
 from RUFAS.biophysical.animal.data_types.nutrition_data_structures import NutritionRequirements
 from RUFAS.data_structures.feed_storage_to_animal_connection import RUFAS_ID, Feed, NutrientStandard
@@ -1024,6 +1025,10 @@ class RationOptimizer:
         [AN.RAT.1]
 
         """
+
+        # Inicia a medição do tempo total da tentativa.
+        optimization_start = perf_counter()
+
         sorted_pen_available_feeds = sorted(pen_available_feeds, key=lambda feed: feed.rufas_id)
         ration_config = RationConfig(
             nutrient_standard,
@@ -1068,12 +1073,17 @@ class RationOptimizer:
             and animal_combination in SUPPORTED_CATEGORIES
         )
 
-        # Seleciona nosso backend linear quando solicitado
+        # Inicia a medição do método de otimização.
+        solver_start = perf_counter()
+
+        # Seleciona o backend linear quando solicitado
         # e quando a categoria nutricional é compatível.
         if (
             self.optimizer_backend == "highs"
             and supports_linear_optimization
         ):
+
+            backend_used = "highs"
 
             optimized_ration_attempt = (
                 self._attempt_linear_optimization(
@@ -1083,17 +1093,38 @@ class RationOptimizer:
                 )
             )
 
-            return optimized_ration_attempt, ration_config
+        else:
 
-        # Otimizador original do RuFaS
-        optimized_ration_attempt = minimize(
-            self.objective,
-            initial_decision_vector,
-            method="SLSQP",
-            bounds=bounds,
-            constraints=constraints_to_use,
-            args=ration_config,
+            # Otimizador original do RuFaS.
+            backend_used = "slsqp"
+
+            optimized_ration_attempt = minimize(
+                self.objective,
+                initial_decision_vector,
+                method="SLSQP",
+                bounds=bounds,
+                constraints=constraints_to_use,
+                args=ration_config,
+            )
+
+        # Finaliza a medição dos tempos.
+        optimization_end = perf_counter()
+
+        solver_time = optimization_end - solver_start
+
+        optimization_time = (
+            optimization_end - optimization_start
         )
+
+        preparation_time = (
+            solver_start - optimization_start
+        )
+
+        # Acrescenta as métricas ao resultado da otimização.
+        optimized_ration_attempt["backend_used"] = backend_used
+        optimized_ration_attempt["solver_time"] = solver_time
+        optimized_ration_attempt["optimization_time"] = optimization_time
+        optimized_ration_attempt["preparation_time"] = preparation_time
 
         return optimized_ration_attempt, ration_config
 

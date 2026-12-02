@@ -2,6 +2,7 @@ import json
 import pandas as pd
 from pathlib import Path
 import re
+import numpy as np
 
 def carregar_resultados(caminho_csv: str | Path) -> pd.DataFrame:
     """
@@ -767,6 +768,130 @@ def calcular_balanco_nutricional(
         .reset_index(drop=True)
     )
 
+def extrair_metricas_otimizacao(
+    dataframe: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai as métricas computacionais de todas as
+    tentativas de otimização registradas pelo RuFaS.
+
+    Cada linha representa uma tentativa de otimização
+    de uma determinada baia.
+    """
+
+    prefixo = (
+        "Pen._report_optimization_metrics."
+        "optimization_metrics_for_pen_"
+    )
+
+    # Identifica as baias que possuem métricas.
+    padrao = re.compile(
+        re.escape(prefixo) + r"(\d+)\."
+    )
+
+    ids_baias = set()
+
+    for coluna in dataframe.columns:
+
+        correspondencia = padrao.match(coluna)
+
+        if correspondencia:
+            ids_baias.add(
+                int(correspondencia.group(1))
+            )
+
+    if not ids_baias:
+        raise ValueError(
+            "Nenhuma métrica de otimização encontrada."
+        )
+
+    registros = []
+
+    # Extrai os registros de cada baia.
+    for id_baia in sorted(ids_baias):
+
+        prefixo_baia = f"{prefixo}{id_baia}."
+
+        colunas = {
+            "simulation_day (simulation day)": "dia",
+            "pen_id (unitless)": "id_baia",
+            "animal_combination (unitless)": "categoria",
+            "attempt_number (unitless)": "tentativa",
+            "backend_used (unitless)": "backend",
+            "preparation_time (s)": "tempo_preparacao",
+            "solver_time (s)": "tempo_metodo",
+            "optimization_time (s)": "tempo_otimizacao",
+            "optimization_success (unitless)": "sucesso",
+        }
+
+        mapeamento = {
+            f"{prefixo_baia}{original}": novo
+            for original, novo in colunas.items()
+        }
+
+        # Verifica se todas as colunas necessárias existem.
+        faltantes = [
+            coluna
+            for coluna in mapeamento
+            if coluna not in dataframe.columns
+        ]
+
+        if faltantes:
+            raise ValueError(
+                f"Métricas incompletas na baia {id_baia}: "
+                f"{faltantes}"
+            )
+
+        # Seleciona e renomeia as colunas.
+        dados = dataframe[
+            list(mapeamento)
+        ].copy()
+
+        dados = dados.rename(columns=mapeamento)
+
+        # Remove somente linhas completamente vazias.
+        dados = dados.dropna(how="all")
+
+        # Não permite registros parcialmente preenchidos.
+        if dados.isna().any().any():
+            raise ValueError(
+                f"Registros incompletos na baia {id_baia}."
+            )
+
+        registros.append(dados)
+
+    # Reúne os registros de todas as baias.
+    resultado = pd.concat(
+        registros,
+        ignore_index=True
+    )
+
+    # Converte identificadores para inteiros.
+    for coluna in ["dia", "id_baia", "tentativa"]:
+        resultado[coluna] = resultado[coluna].astype(int)
+
+    # Converte os tempos para valores numéricos.
+    for coluna in [
+        "tempo_preparacao",
+        "tempo_metodo",
+        "tempo_otimizacao"
+    ]:
+        resultado[coluna] = pd.to_numeric(
+            resultado[coluna],
+            errors="raise"
+        )
+
+    # Reutiliza nossa função de conversão de booleanos.
+    resultado["sucesso"] = resultado["sucesso"].map(
+        converter_booleano
+    )
+
+    return (
+        resultado
+        .sort_values(["dia", "id_baia", "tentativa"])
+        .reset_index(drop=True)
+    )
+
 def extrair_simulacao(
     caminho_csv: str | Path,
     caminho_json: str | Path
@@ -811,6 +936,9 @@ def extrair_simulacao(
         exigencias, oferta
     )
 
+    metricas_otimizacao = extrair_metricas_otimizacao(resultados)
+    validar_metricas_otimizacao(metricas_otimizacao)
+
     # Reúne todos os DataFrames.
     return {
         "producao": producao,
@@ -824,6 +952,202 @@ def extrair_simulacao(
         "avaliacao": avaliacao,
         "validacao": validacao,
         "balanco": balanco,
+        "metricas_otimizacao": metricas_otimizacao,
+    }
+
+def validar_metricas_otimizacao(
+    metricas: pd.DataFrame,
+    backend_esperado: str | None = None
+) -> None:
+    """
+    Valida a integridade das métricas computacionais
+    extraídas dos resultados do RuFaS.
+    """
+
+    if metricas.empty:
+        raise ValueError(
+            "Nenhuma métrica de otimização disponível."
+        )
+
+    colunas_tempos = [
+        "tempo_preparacao",
+        "tempo_metodo",
+        "tempo_otimizacao",
+    ]
+
+    tempos = metricas[colunas_tempos].to_numpy(
+        dtype=float
+    )
+
+    # Verifica valores infinitos ou inválidos.
+    if not np.isfinite(tempos).all():
+        raise ValueError(
+            "Foram encontrados tempos não finitos."
+        )
+
+    # Verifica tempos negativos.
+    if (tempos < 0).any():
+        raise ValueError(
+            "Foram encontrados tempos negativos."
+        )
+
+    # Verifica a consistência dos tempos registrados.
+    soma_tempos = (
+        metricas["tempo_preparacao"]
+        + metricas["tempo_metodo"]
+    )
+
+    if not np.allclose(
+        metricas["tempo_otimizacao"],
+        soma_tempos,
+        atol=1e-6,
+        rtol=0
+    ):
+        raise ValueError(
+            "Inconsistência nos tempos de otimização."
+        )
+
+    # Verifica identificadores das tentativas.
+    if (
+        (metricas["tentativa"] < 1).any()
+        or (metricas["dia"] < 0).any()
+        or (metricas["id_baia"] < 0).any()
+    ):
+        raise ValueError(
+            "Identificadores de otimização inválidos."
+        )
+
+    # Verifica os backends registrados.
+    if not metricas["backend"].isin(
+        ["highs", "slsqp"]
+    ).all():
+        raise ValueError(
+            "Backend de otimização desconhecido."
+        )
+
+    # Confirma o backend esperado, quando informado.
+    if backend_esperado is not None:
+
+        if not (
+            metricas["backend"] == backend_esperado
+        ).all():
+            raise ValueError(
+                f"Backend diferente do esperado: "
+                f"{backend_esperado}."
+            )
+
+def resumir_otimizacao_por_baia(
+    metricas: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Agrupa as métricas computacionais por baia
+    e categoria animal.
+    """
+
+    resumo = (
+        metricas
+        .groupby(
+            ["id_baia", "categoria"],
+            as_index=False
+        )
+        .agg(
+            total_tentativas=("sucesso", "size"),
+
+            tentativas_sucesso=("sucesso", "sum"),
+
+            tempo_preparacao_s=(
+                "tempo_preparacao", "sum"
+            ),
+
+            tempo_metodo_s=(
+                "tempo_metodo", "sum"
+            ),
+
+            tempo_otimizacao_s=(
+                "tempo_otimizacao", "sum"
+            ),
+
+            tempo_medio_tentativa_s=(
+                "tempo_otimizacao", "mean"
+            ),
+
+            tempo_mediano_tentativa_s=(
+                "tempo_otimizacao", "median"
+            ),
+        )
+    )
+
+    # Calcula o número de tentativas malsucedidas.
+    resumo["tentativas_falha"] = (
+        resumo["total_tentativas"]
+        - resumo["tentativas_sucesso"]
+    )
+
+    # Calcula a taxa de sucesso.
+    resumo["taxa_sucesso"] = (
+        resumo["tentativas_sucesso"]
+        / resumo["total_tentativas"] * 100
+    )
+
+    return resumo
+
+def gerar_resumo_computacional(
+    metricas: pd.DataFrame
+) -> dict:
+    """
+    Calcula os indicadores de desempenho computacional
+    das tentativas de otimização.
+    """
+
+    total_tentativas = len(metricas)
+
+    if total_tentativas == 0:
+        raise ValueError(
+            "Nenhuma tentativa de otimização registrada."
+        )
+
+    # Contabiliza os resultados das tentativas.
+    sucessos = int(metricas["sucesso"].sum())
+
+    falhas = total_tentativas - sucessos
+
+    # Calcula os tempos acumulados.
+    tempo_preparacao = metricas["tempo_preparacao"].sum()
+
+    tempo_metodo = metricas["tempo_metodo"].sum()
+
+    tempo_otimizacao = metricas["tempo_otimizacao"].sum()
+
+    return {
+        "total_tentativas": total_tentativas,
+        "tentativas_sucesso": sucessos,
+        "tentativas_falha": falhas,
+
+        "taxa_sucesso_tentativas": (
+            sucessos / total_tentativas * 100
+        ),
+
+        "tempo_preparacao_s": tempo_preparacao,
+
+        "tempo_metodo_s": tempo_metodo,
+
+        "tempo_otimizacao_s": tempo_otimizacao,
+
+        "tempo_medio_tentativa_ms": (
+            tempo_otimizacao / total_tentativas * 1000
+        ),
+
+        "tempo_minimo_tentativa_ms": (
+            metricas["tempo_otimizacao"].min() * 1000
+        ),
+
+        "tempo_maximo_tentativa_ms": (
+            metricas["tempo_otimizacao"].max() * 1000
+        ),
+
+        "tempo_mediano_tentativa_ms": (
+            metricas["tempo_otimizacao"].median() * 1000
+        ),
     }
 
 def gerar_resumo_simulacao(
@@ -862,6 +1186,10 @@ def gerar_resumo_simulacao(
 
     dietas_aprovadas = int(
         validacao["dieta_aprovada"].sum()
+    )
+
+    resumo_computacional = gerar_resumo_computacional(
+    simulacao["metricas_otimizacao"]
     )
 
     return {
@@ -907,6 +1235,8 @@ def gerar_resumo_simulacao(
             dietas_aprovadas / dietas_avaliadas * 100
             if dietas_avaliadas > 0 else None
         ),
+
+        **resumo_computacional,
     }
 
 if __name__ == "__main__":

@@ -2007,3 +2007,33 @@ assert failed.fun is None
 print("Ausência de candidato: OK")
 
 print("\nIntegração do diagnóstico aprovada!")
+
+print("\n--- TESTE DA INSTRUMENTAÇÃO COMPUTACIONAL ---")
+
+# Recupera as métricas registradas pelo RationOptimizer.
+backend = result["backend_used"]
+solver_time = result["solver_time"]
+optimization_time = result["optimization_time"]
+preparation_time = result["preparation_time"]
+
+print(f"Backend utilizado: {backend}")
+
+print(f"Tempo de preparação: {preparation_time:.8f} s")
+print(f"Tempo do método: {solver_time:.8f} s")
+print(f"Tempo total: {optimization_time:.8f} s")
+
+# Verifica o backend efetivamente utilizado.
+assert backend == "highs"
+
+# Verifica se os tempos são válidos.
+assert preparation_time >= 0
+assert solver_time > 0
+assert optimization_time >= solver_time
+
+# Verifica a consistência dos tempos registrados.
+assert abs(
+    optimization_time
+    - (preparation_time + solver_time)
+) < 1e-9
+
+print("\nInstrumentação computacional aprovada!")
