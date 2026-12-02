@@ -251,3 +251,125 @@ def test_make_empty_evaluation_results() -> None:
     """Test creation of empty NutritionEvaluationResults instance."""
     empty_eval = NutritionEvaluationResults.make_empty_evaluation_results()
     assert empty_eval.total_energy == 0.0
+
+@pytest.mark.parametrize(
+    "fat_margin, expected_valid",
+    [
+        (4.0, True),   # Gordura abaixo do limite.
+        (2.0, True),   # Gordura abaixo do limite.
+        (0.0, True),   # Gordura exatamente no limite.
+        (-1.0, False), # Gordura acima do limite.
+    ],
+)
+def test_fat_limit_validation(fat_margin, expected_valid):
+    evaluation = NutritionEvaluationResults(
+        total_energy=1.0,
+        maintenance_energy=1.0,
+        lactation_energy=1.0,
+        growth_energy=1.0,
+        metabolizable_protein=0.0,
+        calcium=1.0,
+        phosphorus=1.0,
+        dry_matter=0.0,
+        ndf_percent=0.0,
+        forage_ndf_percent=1.0,
+        fat_percent=fat_margin,
+    )
+
+    assert evaluation.is_valid_heifer_ration == expected_valid
+    assert evaluation.is_valid_cow_ration == expected_valid
+    assert evaluation.report["fat_percent_acceptable"] == expected_valid
+
+@pytest.mark.parametrize(
+    "ndf_difference, expected_valid",
+    [
+        (-2.0, False), # Abaixo do limite mínimo.
+        (0.0, True),   # Dentro do intervalo permitido.
+        (2.0, False),  # Acima do limite máximo.
+    ],
+)
+def test_ndf_report_validation(ndf_difference, expected_valid):
+    evaluation = NutritionEvaluationResults(
+        total_energy=1.0,
+        maintenance_energy=1.0,
+        lactation_energy=1.0,
+        growth_energy=1.0,
+        metabolizable_protein=0.0,
+        calcium=1.0,
+        phosphorus=1.0,
+        dry_matter=0.0,
+        ndf_percent=ndf_difference,
+        forage_ndf_percent=1.0,
+        fat_percent=0.0,
+    )
+
+    assert evaluation.is_valid_cow_ration == expected_valid
+    assert evaluation.report["ndf_percent_acceptable"] == expected_valid
+
+@pytest.mark.parametrize(
+    "total_energy, lactation_energy, expected_valid",
+    [
+        (5.0, -2.0, False),
+        (-2.0, 5.0, True),
+        (5.0, 5.0, True),
+        (None, None, None),
+    ],
+)
+def test_lactation_energy_report(
+    total_energy,
+    lactation_energy,
+    expected_valid,
+):
+    evaluation = NutritionEvaluationResults(
+        total_energy=total_energy,
+        maintenance_energy=1.0,
+        lactation_energy=lactation_energy,
+        growth_energy=1.0,
+        metabolizable_protein=0.0,
+        calcium=1.0,
+        phosphorus=1.0,
+        dry_matter=0.0,
+        ndf_percent=0.0,
+        forage_ndf_percent=1.0,
+        fat_percent=0.0,
+    )
+
+    assert evaluation.report["lactation_energy_acceptable"] == expected_valid
+
+@pytest.mark.parametrize(
+    "margin, expected_valid",
+    [
+        (1.0, True),
+        (0.0, True),
+        (-1e-14, True),
+        (-1e-7, True),
+        (-1e-6, True),
+        (-1e-5, False),
+        (-0.1, False),
+    ],
+)
+def test_non_negative_numerical_tolerance(margin, expected_valid):
+    assert (
+        NutritionEvaluationResults._is_non_negative(margin)
+        == expected_valid
+    )
+
+@pytest.mark.parametrize(
+    "difference, expected_valid",
+    [
+        (0.0, True),
+        (-1e-14, True),
+        (1e-14, True),
+        (-1e-6, True),
+        (1e-6, True),
+        (-1e-5, False),
+        (1e-5, False),
+        (-0.1, False),
+        (0.1, False),
+    ],
+)
+def test_zero_numerical_tolerance(difference, expected_valid):
+    assert (
+        NutritionEvaluationResults._is_zero(difference)
+        == expected_valid
+    )

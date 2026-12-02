@@ -461,53 +461,112 @@ class NutritionEvaluationResults:
         "fat_percent_acceptable": MeasurementUnits.UNITLESS,
     }
 
+    # Tolerância absoluta para erros de precisão numérica.
+    NUMERICAL_TOLERANCE = 1e-6
+
+    @classmethod
+    def _is_non_negative(cls, value: float) -> bool:
+        """Verifica uma margem considerando a tolerância numérica."""
+        return value >= -cls.NUMERICAL_TOLERANCE
+
+    @classmethod
+    def _is_zero(cls, value: float) -> bool:
+        """Verifica se uma violação é numericamente desprezível."""
+        return abs(value) <= cls.NUMERICAL_TOLERANCE
+
     @property
     def _are_clamped_values_acceptable(self) -> bool:
-        """Checks that values which must be in a certain range are in that range."""
-        clamped_values = [self.metabolizable_protein, self.ndf_percent, self.fat_percent, self.dry_matter]
-        return all([value == 0.0 for value in clamped_values])
+        """Verifica nutrientes que devem permanecer em um intervalo."""
+        clamped_values = [
+            self.metabolizable_protein,
+            self.ndf_percent,
+            self.dry_matter,
+        ]
+
+        return all(self._is_zero(value) for value in clamped_values)
 
     @property
     def is_valid_heifer_ration(self) -> bool:
-        """True if evaluated supply meets requirements for heifers, else false."""
+        """Verifica se a dieta atende às exigências das novilhas."""
         non_negative_fields = {
             self.maintenance_energy,
             self.growth_energy,
             self.calcium,
             self.phosphorus,
             self.forage_ndf_percent,
+            self.fat_percent,
         }
-        valid_non_negative_fields = all([field >= 0.0 for field in non_negative_fields])
 
-        return valid_non_negative_fields and self._are_clamped_values_acceptable
+        valid_non_negative_fields = all(
+            self._is_non_negative(field)
+            for field in non_negative_fields
+        )
+
+        return (
+            valid_non_negative_fields
+            and self._are_clamped_values_acceptable
+        )
 
     @property
     def is_valid_cow_ration(self) -> bool:
-        """True if evaluated supply meets requirements for cows, else false."""
+        """Verifica se a dieta atende às exigências das vacas."""
         if self.total_energy is None or self.lactation_energy is None:
             return False
 
-        valid_non_negative_fields = all([field >= 0.0 for field in {self.total_energy, self.lactation_energy}])
+        valid_non_negative_fields = all(
+            self._is_non_negative(field)
+            for field in {
+                self.total_energy,
+                self.lactation_energy,
+            }
+        )
 
-        return valid_non_negative_fields and self._are_clamped_values_acceptable and self.is_valid_heifer_ration
+        return valid_non_negative_fields and self.is_valid_heifer_ration
 
     @property
     def report(self) -> dict[str, bool | None]:
-        """Returns a dictionary with the evaluation results."""
+        """Retorna os resultados da avaliação nutricional."""
         return {
             "is_valid_heifer_ration": self.is_valid_heifer_ration,
             "is_valid_cow_ration": self.is_valid_cow_ration,
-            "total_energy_acceptable": None if self.total_energy is None else self.total_energy >= 0.0,
-            "maintenance_energy_acceptable": self.maintenance_energy >= 0.0,
-            "lactation_energy_acceptable": None if self.total_energy is None else self.total_energy >= 0.0,
-            "growth_energy_acceptable": self.growth_energy >= 0.0,
-            "metabolizable_protein_acceptable": self.metabolizable_protein == 0.0,
-            "calcium_acceptable": self.calcium >= 0.0,
-            "phosphorus_acceptable": self.phosphorus >= 0.0,
-            "dry_matter_acceptable": self.dry_matter == 0.0,
-            "ndf_percent_acceptable": self.ndf_percent >= 0.0,
-            "forage_ndf_percent_acceptable": self.forage_ndf_percent >= 0.0,
-            "fat_percent_acceptable": self.fat_percent == 0.0,
+
+            "total_energy_acceptable": (
+                None if self.total_energy is None
+                else self._is_non_negative(self.total_energy)
+            ),
+
+            "maintenance_energy_acceptable": (
+                self._is_non_negative(self.maintenance_energy)
+            ),
+
+            "lactation_energy_acceptable": (
+                None if self.lactation_energy is None
+                else self._is_non_negative(self.lactation_energy)
+            ),
+
+            "growth_energy_acceptable": (
+                self._is_non_negative(self.growth_energy)
+            ),
+
+            "metabolizable_protein_acceptable": (
+                self._is_zero(self.metabolizable_protein)
+            ),
+
+            "calcium_acceptable": self._is_non_negative(self.calcium),
+
+            "phosphorus_acceptable": self._is_non_negative(self.phosphorus),
+
+            "dry_matter_acceptable": self._is_zero(self.dry_matter),
+
+            "ndf_percent_acceptable": self._is_zero(self.ndf_percent),
+
+            "forage_ndf_percent_acceptable": (
+                self._is_non_negative(self.forage_ndf_percent)
+            ),
+
+            "fat_percent_acceptable": (
+                self._is_non_negative(self.fat_percent)
+            ),
         }
 
     def __add__(self, other: "NutritionEvaluationResults") -> "NutritionEvaluationResults":

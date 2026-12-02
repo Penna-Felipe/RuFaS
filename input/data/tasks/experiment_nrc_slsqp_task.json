@@ -1,0 +1,17 @@
+{
+    "parallel_workers": 1,
+    "tasks": [
+        {
+            "task_type": "SIMULATION_SINGLE_RUN",
+            "metadata_file_path": "input/metadata/experiment_nrc_slsqp_metadata.json",
+            "output_prefix": "experiment_nrc_slsqp",
+            "log_verbosity": "errors",
+            "random_seeds": [42],
+            "exclude_info_maps": false,
+            "cross_validation_file_paths": [
+                "input/metadata/cross_validation/animal_cross_validation.json",
+                "input/metadata/cross_validation/weather_cross_validation.json"
+            ]
+        }
+    ]
+}

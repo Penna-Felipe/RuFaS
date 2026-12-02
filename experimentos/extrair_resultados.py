@@ -1,0 +1,947 @@
+import json
+import pandas as pd
+from pathlib import Path
+import re
+
+def carregar_resultados(caminho_csv: str | Path) -> pd.DataFrame:
+    """
+    Carrega o CSV de resultados gerado pelo RuFaS.
+
+    Parâmetros:
+        caminho_csv: Caminho do arquivo de resultados.
+
+    Retorno:
+        DataFrame contendo os resultados da simulação.
+    """
+
+    caminho_csv = Path(caminho_csv)
+
+    if not caminho_csv.is_file():
+        raise FileNotFoundError(
+            f"Arquivo de resultados não encontrado: {caminho_csv}"
+        )
+
+    return pd.read_csv(caminho_csv, low_memory=False)
+
+def carregar_precos(caminho_json: str | Path) -> dict[int, float]:
+    """
+    Carrega os preços dos ingredientes do cenário experimental.
+
+    Retorno:
+        Dicionário contendo o ID e o preço de cada ingrediente.
+    """
+
+    caminho_json = Path(caminho_json)
+
+    if not caminho_json.is_file():
+        raise FileNotFoundError(
+            f"Arquivo de alimentos não encontrado: {caminho_json}"
+        )
+
+    with caminho_json.open("r", encoding="utf-8") as arquivo:
+        dados = json.load(arquivo)
+
+    precos = {
+        alimento["feed_type"]: alimento["purchased_feed_cost"]
+        for alimento in dados["feeds"]
+    }
+
+    return precos
+
+def extrair_producao_leite(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai a produção diária de leite do rebanho.
+
+    Retorno:
+        DataFrame contendo o dia e a produção de leite em kg.
+    """
+
+    coluna_dia = (
+        "AnimalModuleReporter.report_herd_statistics_data."
+        "simulation_day (day)"
+    )
+
+    coluna_leite = (
+        "AnimalModuleReporter.report_herd_statistics_data."
+        "daily_milk_production (kg/day)"
+    )
+
+    # Seleciona somente as colunas necessárias.
+    producao = resultados[
+        [coluna_dia, coluna_leite]
+    ].copy()
+
+    # Remove registros sem informações diárias.
+    producao = producao.dropna()
+
+    # Simplifica os nomes das colunas.
+    producao = producao.rename(
+        columns={
+            coluna_dia: "dia",
+            coluna_leite: "leite_kg",
+        }
+    )
+
+    # Converte o dia para inteiro.
+    producao["dia"] = producao["dia"].astype(int)
+
+    return producao.reset_index(drop=True)
+
+def identificar_baias(resultados: pd.DataFrame) -> dict[int, str]:
+    """
+    Identifica automaticamente as baias presentes
+    nos resultados da simulação.
+
+    Retorno:
+        Dicionário contendo o ID e a categoria de cada baia.
+    """
+
+    padrao = (
+        r"AnimalModuleReporter\.report_daily_pen_total\."
+        r"number_of_animals_in_pen_(\d+)_(\w+) \(animals\)"
+    )
+
+    baias = {}
+
+    for coluna in resultados.columns:
+
+        correspondencia = re.fullmatch(padrao, coluna)
+
+        if correspondencia:
+            id_baia = int(correspondencia.group(1))
+            categoria = correspondencia.group(2)
+
+            baias[id_baia] = categoria
+
+    if not baias:
+        raise ValueError("Nenhuma baia encontrada nos resultados.")
+
+    return dict(sorted(baias.items()))
+
+def extrair_animais_por_baia(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai a quantidade diária de animais em cada baia.
+    """
+
+    baias = identificar_baias(resultados)
+    producao = extrair_producao_leite(resultados)
+
+    dias = producao["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        coluna = (
+            "AnimalModuleReporter.report_daily_pen_total."
+            f"number_of_animals_in_pen_{id_baia}_{categoria} (animals)"
+        )
+
+        quantidades = resultados[coluna].dropna().tolist()
+
+        # Verifica se existe um registro para cada dia.
+        if len(quantidades) != len(dias):
+            raise ValueError(
+                f"Quantidade de registros incompatível "
+                f"com os dias simulados na baia {id_baia}."
+            )
+
+        for dia, quantidade in zip(dias, quantidades):
+
+            registros.append({
+                "dia": dia,
+                "id_baia": id_baia,
+                "categoria": categoria,
+                "numero_animais": int(quantidade),
+            })
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia"])
+        .reset_index(drop=True)
+    )
+
+def extrair_dietas(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai a composição diária das dietas por baia.
+
+    As quantidades são expressas em matéria seca:
+
+        kg_ms_animal: quantidade por animal.
+        kg_ms_baia: quantidade total da baia.
+    """
+
+    baias = identificar_baias(resultados)
+    producao = extrair_producao_leite(resultados)
+
+    dias = producao["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        prefixo = (
+            "AnimalModuleReporter.report_ration_per_animal."
+            f"ration_per_animal_for_{categoria}_PEN_{id_baia}."
+        )
+
+        padrao = re.escape(prefixo) + r"(\d+) \(kg\)"
+
+        for coluna in resultados.columns:
+
+            correspondencia = re.fullmatch(padrao, coluna)
+
+            if correspondencia is None:
+                continue
+
+            id_alimento = int(correspondencia.group(1))
+
+            # Coluna com a quantidade total do ingrediente.
+            coluna_total = (
+                "AnimalModuleReporter.report_daily_ration_per_pen."
+                f"ration_daily_feed_totals_for_pen_"
+                f"{id_baia}_{categoria}.{id_alimento} (kg)"
+            )
+
+            quantidades_individuais = (
+                resultados[coluna].dropna().tolist()
+            )
+
+            quantidades_totais = (
+                resultados[coluna_total].dropna().tolist()
+            )
+
+            if (
+                len(quantidades_individuais) != len(dias)
+                or len(quantidades_totais) != len(dias)
+            ):
+                raise ValueError(
+                    f"Registros incompletos na baia {id_baia}, "
+                    f"alimento {id_alimento}."
+                )
+
+            for dia, individual, total in zip(
+                dias,
+                quantidades_individuais,
+                quantidades_totais,
+            ):
+
+                registros.append({
+                    "dia": dia,
+                    "id_baia": id_baia,
+                    "categoria": categoria,
+                    "id_alimento": id_alimento,
+                    "kg_ms_animal": individual,
+                    "kg_ms_baia": total,
+                })
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia", "id_alimento"])
+        .reset_index(drop=True)
+    )
+
+def calcular_custos(
+    dietas: pd.DataFrame,
+    precos: dict[int, float]
+) -> pd.DataFrame:
+    """
+    Calcula o custo alimentar por ingrediente,
+    por animal e por baia.
+
+    Utiliza os preços de entrada do cenário experimental.
+    """
+
+    custos = dietas.copy()
+
+    # Associa o preço ao ID de cada ingrediente.
+    custos["preco_kg_ms"] = custos["id_alimento"].map(precos)
+
+    # Verifica se existem ingredientes sem preço cadastrado.
+    if custos["preco_kg_ms"].isna().any():
+
+        alimentos_sem_preco = custos.loc[
+            custos["preco_kg_ms"].isna(),
+            "id_alimento"
+        ].unique().tolist()
+
+        raise ValueError(
+            f"Ingredientes sem preço: {alimentos_sem_preco}"
+        )
+
+    # Calcula o custo do ingrediente por animal.
+    custos["custo_animal"] = (
+        custos["kg_ms_animal"] * custos["preco_kg_ms"]
+    )
+
+    # Calcula o custo total do ingrediente na baia.
+    custos["custo_baia"] = (
+        custos["kg_ms_baia"] * custos["preco_kg_ms"]
+    )
+
+    return custos
+
+def resumir_custos_por_baia(
+    custos: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Agrupa os custos e as quantidades de matéria seca
+    por dia e por baia.
+    """
+
+    resumo = (
+        custos.groupby(
+            ["dia", "id_baia", "categoria"],
+            as_index=False
+        )
+        .agg(
+            materia_seca_animal=("kg_ms_animal", "sum"),
+            materia_seca_baia=("kg_ms_baia", "sum"),
+            custo_animal=("custo_animal", "sum"),
+            custo_baia=("custo_baia", "sum"),
+        )
+    )
+
+    return resumo
+
+def resumir_custos_por_rebanho(
+    custos_baias: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Calcula o custo alimentar e a quantidade total
+    de matéria seca do rebanho em cada dia.
+    """
+
+    resumo = (
+        custos_baias.groupby(
+            "dia",
+            as_index=False
+        )
+        .agg(
+            materia_seca_rebanho=("materia_seca_baia", "sum"),
+            custo_rebanho=("custo_baia", "sum"),
+        )
+    )
+
+    return resumo
+
+def extrair_exigencias_nutricionais(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai as exigências nutricionais médias diárias
+    dos animais de cada baia.
+
+    Mantém os nomes e unidades originais do RuFaS.
+    """
+
+    baias = identificar_baias(resultados)
+    dias = extrair_producao_leite(resultados)["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        prefixo = (
+            "AnimalModuleReporter."
+            "report_average_nutrient_requirements."
+            f"avg_rqmts_for_{categoria}_PEN_{id_baia}."
+        )
+
+        padrao = re.escape(prefixo) + r"(\w+) \(([^)]+)\)"
+
+        for coluna in resultados.columns:
+
+            correspondencia = re.fullmatch(padrao, coluna)
+
+            if correspondencia is None:
+                continue
+
+            nutriente = correspondencia.group(1)
+            unidade = correspondencia.group(2)
+
+            valores = resultados[coluna].dropna()
+
+            # Ignora informações não numéricas, como
+            # objetos contendo requisitos de aminoácidos.
+            if not pd.api.types.is_numeric_dtype(valores):
+                continue
+
+            if len(valores) != len(dias):
+                raise ValueError(
+                    f"Registros incompatíveis na baia {id_baia}, "
+                    f"variável {nutriente}."
+                )
+
+            for dia, valor in zip(dias, valores):
+
+                registros.append({
+                    "dia": dia,
+                    "id_baia": id_baia,
+                    "categoria": categoria,
+                    "nutriente": nutriente,
+                    "unidade": unidade,
+                    "exigencia": float(valor),
+                })
+
+    if not registros:
+        raise ValueError(
+            "Nenhuma exigência nutricional encontrada."
+        )
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia", "nutriente"])
+        .reset_index(drop=True)
+    )
+
+def extrair_oferta_nutricional(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai a oferta nutricional diária por animal
+    em cada baia.
+
+    Mantém os nomes e unidades originais do RuFaS.
+    """
+
+    baias = identificar_baias(resultados)
+    dias = extrair_producao_leite(resultados)["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        prefixo = (
+            "AnimalModuleReporter.report_nutrient_amounts."
+            f"ration_nutrient_amount_for_{categoria}_PEN_{id_baia}."
+        )
+
+        padrao = re.escape(prefixo) + r"(\w+) \(([^)]+)\)"
+
+        for coluna in resultados.columns:
+
+            correspondencia = re.fullmatch(padrao, coluna)
+
+            if correspondencia is None:
+                continue
+
+            nutriente = correspondencia.group(1)
+            unidade = correspondencia.group(2)
+
+            valores = resultados[coluna].dropna()
+
+            # Considera somente informações numéricas.
+            if not pd.api.types.is_numeric_dtype(valores):
+                continue
+
+            # Verifica a quantidade de registros diários.
+            if len(valores) != len(dias):
+                raise ValueError(
+                    f"Registros incompatíveis na baia {id_baia}, "
+                    f"variável {nutriente}."
+                )
+
+            for dia, valor in zip(dias, valores):
+
+                registros.append({
+                    "dia": dia,
+                    "id_baia": id_baia,
+                    "categoria": categoria,
+                    "nutriente": nutriente,
+                    "unidade": unidade,
+                    "oferta": float(valor),
+                })
+
+    if not registros:
+        raise ValueError(
+            "Nenhuma oferta nutricional encontrada."
+        )
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia", "nutriente"])
+        .reset_index(drop=True)
+    )
+
+def converter_booleano(valor) -> bool:
+    """
+    Converte um indicador booleano do CSV
+    sem interpretar incorretamente textos.
+    """
+
+    texto = str(valor).strip().lower()
+
+    if texto == "true":
+        return True
+
+    if texto == "false":
+        return False
+
+    raise ValueError(
+        f"Indicador booleano inválido: {valor}"
+    )
+
+def extrair_avaliacao_nutricional(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai as margens nutricionais e os indicadores
+    de aprovação de cada restrição.
+
+    Preserva os resultados originais do avaliador RuFaS.
+    """
+
+    baias = identificar_baias(resultados)
+    dias = extrair_producao_leite(resultados)["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        prefixo = (
+            "AnimalModuleReporter."
+            "report_average_nutrient_evaluation_results."
+        )
+
+        prefixo_margem = (
+            prefixo
+            + f"avg_eval_results_for_{categoria}_PEN_{id_baia}."
+        )
+
+        prefixo_validacao = (
+            prefixo
+            + f"avg_eval_report_for_{categoria}_PEN_{id_baia}."
+        )
+
+        padrao = (
+            re.escape(prefixo_margem)
+            + r"(\w+)_difference \(([^)]+)\)"
+        )
+
+        for coluna in resultados.columns:
+
+            correspondencia = re.fullmatch(padrao, coluna)
+
+            if correspondencia is None:
+                continue
+
+            restricao = correspondencia.group(1)
+            unidade = correspondencia.group(2)
+
+            coluna_validacao = (
+                prefixo_validacao
+                + f"{restricao}_acceptable (unitless)"
+            )
+
+            # Seleciona as duas colunas conjuntamente,
+            # preservando o alinhamento dos registros.
+            dados = resultados[
+                [coluna, coluna_validacao]
+            ].dropna(how="all")
+
+            # Restrição não aplicável à categoria.
+            if dados.empty:
+                continue
+
+            if (
+                len(dados) != len(dias)
+                or dados.isna().any().any()
+            ):
+                raise ValueError(
+                    f"Avaliação incompleta na baia {id_baia}, "
+                    f"restrição {restricao}."
+                )
+
+            for dia, (margem, aprovado) in zip(
+                dias,
+                dados.itertuples(index=False, name=None)
+            ):
+
+                registros.append({
+                    "dia": dia,
+                    "id_baia": id_baia,
+                    "categoria": categoria,
+                    "restricao": restricao,
+                    "unidade": unidade,
+                    "margem": float(margem),
+                    "aprovado": converter_booleano(aprovado),
+                })
+
+    if not registros:
+        raise ValueError(
+            "Nenhuma avaliação nutricional encontrada."
+        )
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia", "restricao"])
+        .reset_index(drop=True)
+    )
+
+def extrair_validacao_dietas(
+    resultados: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Extrai a aprovação nutricional geral das dietas
+    de acordo com a categoria animal.
+    """
+
+    baias = identificar_baias(resultados)
+    dias = extrair_producao_leite(resultados)["dia"].tolist()
+
+    registros = []
+
+    for id_baia, categoria in baias.items():
+
+        # Bezerros não utilizam o otimizador.
+        if categoria == "CALF":
+            continue
+
+        if categoria == "LAC_COW":
+            indicador = "is_valid_cow_ration"
+
+        elif categoria in (
+            "GROWING",
+            "CLOSE_UP",
+            "GROWING_AND_CLOSE_UP"
+        ):
+            indicador = "is_valid_heifer_ration"
+
+        else:
+            raise ValueError(
+                f"Categoria não suportada: {categoria}"
+            )
+
+        coluna = (
+            "AnimalModuleReporter."
+            "report_average_nutrient_evaluation_results."
+            f"avg_eval_report_for_{categoria}_PEN_{id_baia}."
+            f"{indicador} (unitless)"
+        )
+
+        valores = resultados[coluna].dropna().tolist()
+
+        if len(valores) != len(dias):
+            raise ValueError(
+                f"Validação incompleta na baia {id_baia}."
+            )
+
+        for dia, valor in zip(dias, valores):
+
+            registros.append({
+                "dia": dia,
+                "id_baia": id_baia,
+                "categoria": categoria,
+                "dieta_aprovada": converter_booleano(valor),
+            })
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia"])
+        .reset_index(drop=True)
+    )
+
+def calcular_balanco_nutricional(
+    exigencias: pd.DataFrame,
+    oferta: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Compara as exigências nutricionais com a oferta
+    de nutrientes das dietas.
+
+    Os valores são expressos por animal e por dia.
+    Não determina a aprovação nutricional da dieta.
+    """
+
+    chaves = ["dia", "id_baia", "categoria"]
+
+    # Transforma os nutrientes em colunas.
+    requisitos = exigencias.pivot(
+        index=chaves,
+        columns="nutriente",
+        values="exigencia"
+    )
+
+    fornecimento = oferta.pivot(
+        index=chaves,
+        columns="nutriente",
+        values="oferta"
+    )
+
+    registros = []
+
+    for indice, req in requisitos.iterrows():
+
+        dia, id_baia, categoria = indice
+
+        # Bezerros não fazem parte da otimização.
+        if categoria == "CALF":
+            continue
+
+        sup = fornecimento.loc[indice]
+
+        # Associa exigências e ofertas nas mesmas unidades.
+        nutrientes = [
+            (
+                "materia_seca",
+                "kg",
+                req["DMIest_requirement"],
+                sup["dm"]
+            ),
+            (
+                "proteina_metabolizavel",
+                "g",
+                req["MP_requirement"],
+                sup["metabolizable_protein"]
+            ),
+            (
+                "calcio",
+                "g",
+                req["Ca_requirement"],
+                sup["calcium"] * 1000
+            ),
+            (
+                "fosforo",
+                "g",
+                max(req["P_req"], req["P_req_process"]),
+                sup["phosphorus"] * 1000
+            ),
+            (
+                "energia_manutencao_atividade",
+                "Mcal",
+                req["NEmaint_requirement"]
+                + req["NEa_requirement"],
+                sup["NE_maintenance_and_activity"]
+            ),
+            (
+                "energia_crescimento",
+                "Mcal",
+                req["NEg_requirement"],
+                sup["NE_growth"]
+            ),
+        ]
+
+        # Restrição específica das vacas em lactação.
+        if categoria == "LAC_COW":
+
+            nutrientes.append((
+                "energia_lactacao_gestacao",
+                "Mcal",
+                req["NEl_requirement"]
+                + req["NEpreg_requirement"],
+                sup["NE_lactation"]
+            ))
+
+        for nutriente, unidade, requerido, fornecido in nutrientes:
+
+            diferenca = fornecido - requerido
+
+            percentual = (
+                diferenca / requerido * 100
+                if requerido > 0
+                else None
+            )
+
+            registros.append({
+                "dia": dia,
+                "id_baia": id_baia,
+                "categoria": categoria,
+                "nutriente": nutriente,
+                "unidade": unidade,
+                "exigencia": requerido,
+                "oferta": fornecido,
+                "diferenca": diferenca,
+                "diferenca_percentual": percentual,
+            })
+
+    return (
+        pd.DataFrame(registros)
+        .sort_values(["dia", "id_baia", "nutriente"])
+        .reset_index(drop=True)
+    )
+
+def extrair_simulacao(
+    caminho_csv: str | Path,
+    caminho_json: str | Path
+) -> dict[str, pd.DataFrame]:
+    """
+    Extrai e organiza todos os resultados de uma
+    simulação do RuFaS.
+    """
+
+    # Carregamento dos arquivos.
+    resultados = carregar_resultados(caminho_csv)
+    precos = carregar_precos(caminho_json)
+
+    # Produção e composição do rebanho.
+    producao = extrair_producao_leite(resultados)
+    animais = extrair_animais_por_baia(resultados)
+
+    # Composição das dietas.
+    dietas = extrair_dietas(resultados)
+
+    # Análise econômica.
+    custos = calcular_custos(dietas, precos)
+    custos_baias = resumir_custos_por_baia(custos)
+    custos_rebanho = resumir_custos_por_rebanho(
+        custos_baias
+    )
+
+    # Análise nutricional.
+    exigencias = extrair_exigencias_nutricionais(
+        resultados
+    )
+
+    oferta = extrair_oferta_nutricional(resultados)
+
+    avaliacao = extrair_avaliacao_nutricional(
+        resultados
+    )
+
+    validacao = extrair_validacao_dietas(resultados)
+
+    balanco = calcular_balanco_nutricional(
+        exigencias, oferta
+    )
+
+    # Reúne todos os DataFrames.
+    return {
+        "producao": producao,
+        "animais": animais,
+        "dietas": dietas,
+        "custos": custos,
+        "custos_baias": custos_baias,
+        "custos_rebanho": custos_rebanho,
+        "exigencias": exigencias,
+        "oferta": oferta,
+        "avaliacao": avaliacao,
+        "validacao": validacao,
+        "balanco": balanco,
+    }
+
+def gerar_resumo_simulacao(
+    simulacao: dict[str, pd.DataFrame]
+) -> dict[str, int | float | None]:
+    """
+    Calcula os principais indicadores econômicos,
+    produtivos e nutricionais da simulação.
+    """
+
+    producao = simulacao["producao"]
+    animais = simulacao["animais"]
+    custos = simulacao["custos_rebanho"]
+    validacao = simulacao["validacao"]
+
+    dias = len(producao)
+
+    leite_total = float(
+        producao["leite_kg"].sum()
+    )
+
+    custo_total = float(
+        custos["custo_rebanho"].sum()
+    )
+
+    materia_seca_total = float(
+        custos["materia_seca_rebanho"].sum()
+    )
+
+    # Soma dos animais presentes em cada dia.
+    animais_dia = int(
+        animais["numero_animais"].sum()
+    )
+
+    dietas_avaliadas = len(validacao)
+
+    dietas_aprovadas = int(
+        validacao["dieta_aprovada"].sum()
+    )
+
+    return {
+        "dias_simulados": dias,
+
+        "media_animais": (
+            animais_dia / dias if dias > 0 else None
+        ),
+
+        "leite_total_kg": leite_total,
+
+        "leite_medio_diario_kg": (
+            leite_total / dias if dias > 0 else None
+        ),
+
+        "materia_seca_total_kg": materia_seca_total,
+
+        "custo_total": custo_total,
+
+        "custo_medio_diario": (
+            custo_total / dias if dias > 0 else None
+        ),
+
+        "custo_medio_animal_dia": (
+            custo_total / animais_dia
+            if animais_dia > 0 else None
+        ),
+
+        "custo_por_kg_leite": (
+            custo_total / leite_total
+            if leite_total > 0 else None
+        ),
+
+        "dietas_avaliadas": dietas_avaliadas,
+
+        "dietas_aprovadas": dietas_aprovadas,
+
+        "dietas_reprovadas": (
+            dietas_avaliadas - dietas_aprovadas
+        ),
+
+        "taxa_aprovacao": (
+            dietas_aprovadas / dietas_avaliadas * 100
+            if dietas_avaliadas > 0 else None
+        ),
+    }
+
+if __name__ == "__main__":
+
+    pasta_resultados = Path("output/CSVs")
+
+    caminho_csv = max(
+        pasta_resultados.glob("experiment_nrc_highs*.csv"),
+        key=lambda arquivo: arquivo.stat().st_mtime
+    )
+
+    caminho_json = Path(
+        "input/data/feed/experiment_nrc_feed.json"
+    )
+
+    simulacao = extrair_simulacao(
+        caminho_csv,
+        caminho_json
+    )
+
+    resumo = gerar_resumo_simulacao(simulacao)
+
+    print("\n--- ARQUIVO ANALISADO ---")
+    print(caminho_csv.name)
+
+    print("\n--- DATAFRAMES EXTRAÍDOS ---")
+
+    for nome, dataframe in simulacao.items():
+        print(f"{nome}: {dataframe.shape}")
+
+    print("\n--- RESUMO DA SIMULAÇÃO ---")
+
+    for nome, valor in resumo.items():
+
+        if isinstance(valor, float):
+            print(f"{nome}: {valor:.4f}")
+        else:
+            print(f"{nome}: {valor}")
