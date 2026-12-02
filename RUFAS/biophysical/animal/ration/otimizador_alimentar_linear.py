@@ -679,25 +679,27 @@ class LinearRationOptimizer:
         max_iterations: int = 20,
         energy_tolerance: float = 1e-6,
         protein_tolerance: float = 1e-6,
+        refinement_iterations: int = 3,
     ) -> dict:
         """
-        Resolve uma combinação energética e proteica
-        do modelo NRC.
+        Resolve uma combinação energética e proteica NRC.
 
-        Utiliza programação linear sequencial com
-        atualização dos coeficientes nutricionais
-        quando a solução não atende às equações
-        originais do RuFaS.
+        Utiliza programação linear sequencial com refinamento
+        após encontrar a primeira solução viável.
 
-        A solução retornada não possui garantia
-        de ótimo global do problema não linear.
+        Preserva a solução validada de menor custo encontrada,
+        sem garantia de ótimo global do problema não linear.
         """
 
         # Valida os parâmetros do algoritmo.
         if max_iterations < 1:
             raise ValueError(
-                "O número máximo de iterações "
-                "deve ser positivo."
+                "O número máximo de iterações deve ser positivo."
+            )
+
+        if refinement_iterations < 0:
+            raise ValueError(
+                "O número de refinamentos deve ser não negativo."
             )
 
         for tolerance in (
@@ -710,25 +712,27 @@ class LinearRationOptimizer:
                     "finitas e não negativas."
                 )
 
-        # Copia a referência inicial.
+        # Inicializa a referência nutricional.
         current_reference = reference_quantities.copy()
 
-        # Histórico das resoluções e validações.
+        # Histórico das iterações.
         history = []
+
+        # Armazena a melhor solução viável encontrada.
+        best_solution = None
+
+        # Identifica quando encontramos a primeira dieta viável.
+        first_feasible_iteration = None
 
         for iteration in range(1, max_iterations + 1):
 
-            # 1. Calcula os coeficientes proteicos
-            # utilizando a referência atual.
-            protein_coefficients = (
-                calculate_protein_coefficients(
-                    ration_config,
-                    current_reference,
-                )
+            # 1. Calcula os coeficientes proteicos.
+            protein_coefficients = calculate_protein_coefficients(
+                ration_config,
+                current_reference,
             )
 
-            # 2. Avalia a aproximação proteica
-            # na própria dieta de referência.
+            # 2. Avalia a aproximação na referência.
             reference_protein_diagnostic = (
                 evaluate_protein_approximation(
                     ration_config=ration_config,
@@ -737,8 +741,7 @@ class LinearRationOptimizer:
                 )
             )
 
-            # 3. Constrói o modelo linear utilizando
-            # os mesmos coeficientes proteicos.
+            # 3. Constrói o problema linear.
             model, variables = self._build_nrc_model(
                 ration_config,
                 current_reference,
@@ -757,7 +760,7 @@ class LinearRationOptimizer:
 
             solver_status = solution["status"]
 
-            # Caso o LP não encontre uma solução ótima.
+            # Caso não exista solução ótima para o LP atual.
             if solver_status != "Optimal":
 
                 history.append({
@@ -773,23 +776,15 @@ class LinearRationOptimizer:
                     ),
                 })
 
-                return {
-                    "status": "NoValidatedSolution",
-                    "solver_status": solver_status,
-                    "energy_case": energy_case,
-                    "protein_case": protein_case,
-                    "quantities": {},
-                    "cost": None,
-                    "iterations": iteration,
-                    "history": history,
-                }
+                # Encerra o caso, preservando uma eventual
+                # solução viável encontrada anteriormente.
+                break
 
-            # 5. Recupera a dieta encontrada pelo solver.
+            # 5. Recupera a solução encontrada.
             quantities = solution["quantities"]
             cost = solution["cost"]
 
-            # 6. Avalia a aproximação proteica na candidata
-            # mantendo os coeficientes da referência.
+            # 6. Avalia a aproximação proteica na candidata.
             candidate_protein_diagnostic = (
                 evaluate_protein_approximation(
                     ration_config=ration_config,
@@ -798,7 +793,7 @@ class LinearRationOptimizer:
                 )
             )
 
-            # 7. Valida a dieta pelas restrições originais.
+            # 7. Valida pelas equações originais do RuFaS.
             feasible, margins = self._validate_solution(
                 ration_config=ration_config,
                 quantities=quantities,
@@ -808,7 +803,7 @@ class LinearRationOptimizer:
                 bounds_tolerance=1e-6,
             )
 
-            # 8. Registra os resultados da iteração.
+            # 8. Registra a iteração.
             history.append({
                 "iteration": iteration,
                 "solver_status": solver_status,
@@ -817,75 +812,98 @@ class LinearRationOptimizer:
                 "cost": cost,
                 "margins": margins.copy(),
                 "feasible": feasible,
-
                 "reference_protein_diagnostic": (
                     reference_protein_diagnostic
                 ),
-
                 "candidate_protein_diagnostic": (
                     candidate_protein_diagnostic
                 ),
             })
 
-            # 9. Exibe temporariamente o diagnóstico.
+            # 9. Verifica se a dieta é viável.
+            if feasible:
+
+                # Registra a primeira solução aprovada.
+                if first_feasible_iteration is None:
+                    first_feasible_iteration = iteration
+
+                # Atualiza somente quando encontrar
+                # uma dieta viável de menor custo.
+                if (
+                    best_solution is None
+                    or cost < best_solution["cost"]
+                ):
+                    best_solution = {
+                        "solver_status": solver_status,
+                        "quantities": quantities.copy(),
+                        "cost": cost,
+                        "margins": margins.copy(),
+                        "iteration": iteration,
+                    }
+
+            # Diagnóstico temporário do refinamento.
+            best_cost = (
+                best_solution["cost"]
+                if best_solution is not None
+                else None
+            )
+
             print(
-                f"\n--- DIAGNOSTICO PROTEICO ---\n"
+                f"\n--- REFINAMENTO NRC ---\n"
                 f"Caso energetico: {energy_case}\n"
                 f"Caso proteico: {protein_case}\n"
                 f"Iteracao: {iteration}\n"
-                f"Custo: {cost:.6f}\n"
+                f"Custo candidato: {cost:.8f}\n"
                 f"Viavel: {feasible}\n"
-                f"Erro na referencia: "
-                f"{reference_protein_diagnostic['approximation_error']:.6f} g\n"
-                f"MP minima: "
-                f"{candidate_protein_diagnostic['minimum_protein']:.6f} g\n"
-                f"MP maxima: "
-                f"{candidate_protein_diagnostic['maximum_protein']:.6f} g\n"
-                f"MP linear: "
-                f"{candidate_protein_diagnostic['linear_supply']:.6f} g\n"
-                f"MP original: "
-                f"{candidate_protein_diagnostic['original_supply']:.6f} g\n"
-                f"Erro na candidata: "
-                f"{candidate_protein_diagnostic['approximation_error']:.6f} g\n"
-                f"Margem inferior linear: "
-                f"{candidate_protein_diagnostic['linear_lower_margin']:.6f} g\n"
-                f"Margem inferior original: "
-                f"{candidate_protein_diagnostic['original_lower_margin']:.6f} g\n"
-                f"Margem superior linear: "
-                f"{candidate_protein_diagnostic['linear_upper_margin']:.6f} g\n"
-                f"Margem superior original: "
-                f"{candidate_protein_diagnostic['original_upper_margin']:.6f} g"
+                f"Melhor custo: {best_cost}\n"
+                f"Erro proteico: "
+                f"{candidate_protein_diagnostic['approximation_error']:.8f} g"
             )
 
-            # 10. Caso a dieta seja aprovada,
-            # retorna a solução encontrada.
-            if feasible:
+            # 10. Verifica o orçamento de refinamento.
+            if first_feasible_iteration is not None:
 
-                return {
-                    "status": "NutrientFeasible",
-                    "solver_status": solver_status,
-                    "energy_case": energy_case,
-                    "protein_case": protein_case,
-                    "quantities": quantities,
-                    "cost": cost,
-                    "iterations": iteration,
-                    "margins": margins,
-                    "history": history,
-                }
+                refinements_done = (
+                    iteration - first_feasible_iteration
+                )
 
-            # 11. Caso a dieta seja reprovada,
-            # atualiza a referência nutricional.
+                if refinements_done >= refinement_iterations:
+                    break
+
+            # 11. Atualiza a referência nutricional,
+            # mesmo quando a dieta encontrada for viável.
             current_reference = quantities.copy()
 
-        # Limite de iterações atingido sem solução aprovada.
+        # 12. Retorna a melhor solução viável encontrada.
+        if best_solution is not None:
+
+            return {
+                "status": "NutrientFeasible",
+                "solver_status": best_solution["solver_status"],
+                "energy_case": energy_case,
+                "protein_case": protein_case,
+                "quantities": best_solution["quantities"],
+                "cost": best_solution["cost"],
+                "margins": best_solution["margins"],
+                "iterations": iteration,
+                "first_feasible_iteration": first_feasible_iteration,
+                "best_iteration": best_solution["iteration"],
+                "history": history,
+            }
+
+        # Nenhuma dieta foi aprovada.
         return {
-            "status": "IterationLimit",
+            "status": (
+                "NoValidatedSolution"
+                if solver_status != "Optimal"
+                else "IterationLimit"
+            ),
             "solver_status": solver_status,
             "energy_case": energy_case,
             "protein_case": protein_case,
             "quantities": {},
             "cost": None,
-            "iterations": max_iterations,
+            "iterations": iteration,
             "history": history,
         }
 
