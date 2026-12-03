@@ -2,9 +2,12 @@ import pandas as pd
 import streamlit as st
 
 from interface.componentes.graficos import (
-    grafico_barras_comparativo,
+    grafico_barras_horizontal,
 )
 
+from interface.servicos.alimentos import (
+    carregar_nomes_alimentos,
+)
 
 # Tradução das categorias animais.
 CATEGORIAS = {
@@ -77,10 +80,22 @@ def exibir_dietas(
         & (dados_dia["categoria"] == baia[1])
     ].copy()
 
-    # Identificação temporária dos ingredientes.
+    # Carrega os nomes originais dos alimentos.
+    nomes_alimentos = carregar_nomes_alimentos()
+
+    # Relaciona cada ID ao nome correspondente.
     dados["ingrediente"] = (
-        "Ingrediente "
-        + dados["id_alimento"].astype(str)
+        dados["id_alimento"]
+        .map(nomes_alimentos)
+    )
+
+    # Mantém o ID como identificação alternativa
+    # caso algum alimento não esteja na biblioteca.
+    dados["ingrediente"] = (
+        dados["ingrediente"].fillna(
+            "Ingrediente "
+            + dados["id_alimento"].astype(str)
+        )
     )
 
     # Indicadores de matéria seca.
@@ -102,14 +117,14 @@ def exibir_dietas(
     st.divider()
 
     # Gráfico da composição da dieta.
-    figura = grafico_barras_comparativo(
+    figura = grafico_barras_horizontal(
         dataframe=dados,
-        coluna_x="ingrediente",
+        coluna_categoria="ingrediente",
         coluna_highs="kg_ms_animal_highs",
         coluna_slsqp="kg_ms_animal_slsqp",
         titulo="Composição da dieta por animal",
-        titulo_x="Ingrediente",
-        titulo_y="kg de matéria seca / animal / dia",
+        titulo_x="kg de matéria seca / animal / dia",
+        titulo_y="Ingrediente",
     )
 
     st.plotly_chart(
@@ -118,14 +133,14 @@ def exibir_dietas(
     )
 
     # Gráfico dos custos por ingrediente.
-    figura_custos = grafico_barras_comparativo(
+    figura_custos = grafico_barras_horizontal(
         dataframe=dados,
-        coluna_x="ingrediente",
+        coluna_categoria="ingrediente",
         coluna_highs="custo_animal_highs",
         coluna_slsqp="custo_animal_slsqp",
         titulo="Custo por ingrediente",
-        titulo_x="Ingrediente",
-        titulo_y="Custo / animal / dia",
+        titulo_x="Custo / animal / dia",
+        titulo_y="Ingrediente",
     )
 
     st.plotly_chart(

@@ -8,6 +8,7 @@ from interface.componentes.graficos import (
     COR_HIGHS,
     COR_SLSQP,
     grafico_comparativo,
+    aplicar_estilo_padrao,
 )
 
 NUTRIENTES = {
@@ -75,7 +76,7 @@ def grafico_balanco_nutricional(
         ),
     )
 
-    return figura
+    return aplicar_estilo_padrao(figura)
 
 def exibir_nutricao(
     balanco: pd.DataFrame,

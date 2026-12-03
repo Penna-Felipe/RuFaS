@@ -7,6 +7,10 @@ from interface.telas.resultados import (
     exibir_resultados,
 )
 
+from interface.telas.alimentos import (
+    exibir_alimentos,
+)
+
 
 # Identifica a pasta raiz do projeto.
 RAIZ_PROJETO = Path(__file__).resolve().parents[1]
@@ -155,6 +159,10 @@ elif pagina == "Simulação":
 elif pagina == "Resultados":
 
     exibir_resultados()
+
+elif pagina == "Alimentos":
+
+    exibir_alimentos()
 
 # Demais páginas, que serão implementadas posteriormente.
 else:
