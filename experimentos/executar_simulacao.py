@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from copy import deepcopy
 
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -212,46 +213,110 @@ CAMINHO_ALIMENTOS_NRC = Path(
     "input/data/feed/experiment_nrc_feed.json"
 )
 
+def configurar_alimentos(
+    caminho_alimentos: str | Path,
+    configuracao: dict,
+) -> None:
+    """
+    Escreve a configuração alimentar personalizada
+    no arquivo JSON utilizado pelo RuFaS.
+    """
+
+    caminho_alimentos = Path(caminho_alimentos)
+
+    # Salva a configuração personalizada.
+    with caminho_alimentos.open(
+        "w",
+        encoding="utf-8",
+    ) as arquivo:
+
+        json.dump(
+            configuracao,
+            arquivo,
+            indent=4,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+
 def executar_experimento(
-    dias: int
+    dias: int,
+    configuracao_alimentos: dict | None = None,
 ) -> dict:
     """
     Executa os dois otimizadores sob as mesmas
     condições experimentais.
 
-    Retorna os resultados extraídos e o tempo
-    total de execução de cada método.
+    Permite utilizar a configuração alimentar
+    padrão ou uma configuração personalizada.
+
+    Retorna os resultados extraídos, os tempos
+    de execução e a configuração alimentar utilizada.
     """
 
-    # Preserva a configuração original.
-    config_original = CAMINHO_CONFIG_NRC.read_bytes()
+    # Preserva os arquivos originais.
+    config_original = (
+        CAMINHO_CONFIG_NRC.read_bytes()
+    )
+
+    alimentos_original = (
+        CAMINHO_ALIMENTOS_NRC.read_bytes()
+    )
+
+    # Define a configuração alimentar da simulação.
+    if configuracao_alimentos is None:
+
+        configuracao_utilizada = json.loads(
+            alimentos_original.decode("utf-8")
+        )
+
+    else:
+
+        configuracao_utilizada = deepcopy(
+            configuracao_alimentos
+        )
 
     resultados = {}
 
     try:
 
-        # Configura a duração para ambos os métodos.
-        configurar_duracao(CAMINHO_CONFIG_NRC, dias)
+        # Configura a duração da simulação.
+        configurar_duracao(
+            CAMINHO_CONFIG_NRC,
+            dias,
+        )
 
+        # Aplica a configuração alimentar.
+        configurar_alimentos(
+            CAMINHO_ALIMENTOS_NRC,
+            configuracao_utilizada,
+        )
+
+        # Executa os dois otimizadores.
         for otimizador in ["highs", "slsqp"]:
 
             print(
                 f"\n--- EXECUTANDO {otimizador.upper()} ---",
-                flush=True
+                flush=True,
             )
 
-            execucao = executar_otimizador(otimizador)
+            execucao = executar_otimizador(
+                otimizador
+            )
 
-            # Extrai exatamente o CSV gerado nesta execução.
+            # Extrai os resultados utilizando
+            # os preços da configuração personalizada.
             simulacao = extrair_simulacao(
                 execucao["caminho_csv"],
-                CAMINHO_ALIMENTOS_NRC
+                CAMINHO_ALIMENTOS_NRC,
             )
 
             # Confirma a quantidade de dias simulados.
-            dias_obtidos = simulacao["producao"]["dia"].nunique()
+            dias_obtidos = (
+                simulacao["producao"]["dia"].nunique()
+            )
 
             if dias_obtidos != dias:
+
                 raise RuntimeError(
                     f"{otimizador}: esperados {dias} dias, "
                     f"obtidos {dias_obtidos}."
@@ -260,13 +325,25 @@ def executar_experimento(
             resultados[otimizador] = {
                 "execucao": execucao,
                 "simulacao": simulacao,
+                "configuracao_alimentos": deepcopy(
+                    configuracao_utilizada
+                ),
             }
 
     finally:
 
-        # Restaura o arquivo de configuração original,
-        # inclusive se ocorrer algum erro na execução.
-        CAMINHO_CONFIG_NRC.write_bytes(config_original)
+        # Restaura os arquivos originais.
+        try:
+
+            CAMINHO_CONFIG_NRC.write_bytes(
+                config_original
+            )
+
+        finally:
+
+            CAMINHO_ALIMENTOS_NRC.write_bytes(
+                alimentos_original
+            )
 
     return resultados
 

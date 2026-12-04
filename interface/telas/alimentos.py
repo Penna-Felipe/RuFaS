@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import pandas as pd
 import streamlit as st
 
@@ -16,7 +18,6 @@ from interface.telas.categorias import (
     exibir_categorias,
 )
 
-from copy import deepcopy
 
 def exibir_edicao_alimentos(
     alimentos: pd.DataFrame,
@@ -231,6 +232,7 @@ def exibir_edicao_alimentos(
 
             st.rerun()
 
+
 def exibir_selecao_alimentos(
     biblioteca: pd.DataFrame,
     configuracao: dict,
@@ -414,6 +416,7 @@ def exibir_selecao_alimentos(
             on_click=restaurar_padrao,
         )
 
+
 def exibir_alimentos() -> None:
     """
     Página principal de configuração dos alimentos.
@@ -461,12 +464,44 @@ def exibir_alimentos() -> None:
 
     st.divider()
 
-    # Cria as abas da página.
-    aba_configuracao, aba_biblioteca, aba_categorias, aba_validacao, = st.tabs([
+       # Valida a configuração antes de criar as abas.
+    resultado = validar_configuracao_alimentar(
+        configuracao=st.session_state[
+            "configuracao_alimentos"
+        ],
+        biblioteca=biblioteca,
+        estoque=st.session_state.get(
+            "estoque_alimentos", {}
+        ),
+    )
+
+    # Contabiliza os erros e avisos.
+    total_erros = len(resultado["erros"])
+    total_avisos = len(resultado["avisos"])
+
+    # Cria o título dinâmico da aba.
+    titulo_validacao = "Validação"
+
+    if total_erros > 0:
+        titulo_validacao += f" 🔴 {total_erros}"
+
+    if total_avisos > 0:
+        titulo_validacao += f" 🟡 {total_avisos}"
+
+    if total_erros == 0 and total_avisos == 0:
+        titulo_validacao += " 🟢"
+
+    # Cria as quatro abas da página.
+    (
+        aba_configuracao,
+        aba_biblioteca,
+        aba_categorias,
+        aba_validacao,
+    ) = st.tabs([
         "Alimentos configurados",
         "Biblioteca nutricional",
         "Dietas por categoria",
-        "Validação",
+        titulo_validacao,
     ])
 
     with aba_configuracao:
@@ -494,54 +529,56 @@ def exibir_alimentos() -> None:
 
         exibir_categorias(alimentos)
 
-        with aba_validacao:
+    with aba_validacao:
 
         st.subheader("Validação da configuração")
-
-        resultado = validar_configuracao_alimentar(
-            configuracao=st.session_state[
-                "configuracao_alimentos"
-            ],
-            biblioteca=biblioteca,
-            estoque=st.session_state.get(
-                "estoque_alimentos", {}
-            ),
-        )
 
         col1, col2 = st.columns(2)
 
         col1.metric(
             "Erros encontrados",
-            len(resultado["erros"]),
+            total_erros,
         )
 
         col2.metric(
             "Avisos encontrados",
-            len(resultado["avisos"]),
+            total_avisos,
         )
 
         st.divider()
 
-        # Apresenta os erros estruturais.
-        if resultado["erros"]:
+        # Configuração com erros estruturais.
+        if total_erros > 0:
 
             st.error(
                 "A configuração possui erros que "
-                "precisam ser corrigidos."
+                "precisam ser corrigidos antes da simulação."
             )
+
+            st.markdown("### Erros")
 
             for erro in resultado["erros"]:
 
                 st.error(erro)
 
+        # Configuração com avisos, mas sem erros.
+        elif total_avisos > 0:
+
+            st.warning(
+                "A configuração pode ser utilizada, "
+                "mas existem avisos que devem ser revisados."
+            )
+
+        # Configuração sem erros ou avisos.
         else:
 
             st.success(
-                "Nenhum erro estrutural encontrado."
+                "Configuração pronta para simulação! "
+                "Nenhum erro ou aviso encontrado."
             )
 
-        # Apresenta os avisos.
-        if resultado["avisos"]:
+        # Apresenta os detalhes dos avisos.
+        if total_avisos > 0:
 
             st.markdown("### Avisos")
 
@@ -553,4 +590,28 @@ def exibir_alimentos() -> None:
             "A ausência de erros não garante a viabilidade "
             "nutricional da dieta. A avaliação definitiva "
             "será realizada durante a otimização."
+        )
+
+        st.divider()
+
+        # Define o texto do botão de navegação.
+        texto_botao = (
+            "Ir para simulação com avisos"
+            if total_avisos > 0 and total_erros == 0
+            else "Ir para simulação"
+        )
+
+        # Navega para a página de simulação.
+        def ir_para_simulacao():
+
+            st.session_state["pagina_navegacao"] = (
+                "Simulação"
+            )
+
+        st.button(
+            texto_botao,
+            type="primary",
+            disabled=total_erros > 0,
+            on_click=ir_para_simulacao,
+            key="ir_para_simulacao",
         )

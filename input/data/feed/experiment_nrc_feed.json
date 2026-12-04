@@ -50,7 +50,7 @@
         },
         {
             "feed_type": 167,
-            "purchased_feed_cost": 2.6,
+            "purchased_feed_cost": 5.0,
             "buffer": 0.15,
             "runtime_purchase_allowance": 1000.0,
             "advance_purchase_allowance": 1000000.0,
