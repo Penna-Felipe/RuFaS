@@ -8,6 +8,7 @@ from interface.componentes.graficos import (
     grafico_barras_comparativo,
 )
 
+
 def exibir_indicadores_computacionais(
     resumo: pd.DataFrame,
     resultados: dict,
@@ -47,13 +48,21 @@ def exibir_indicadores_computacionais(
             col1, col2 = st.columns(2)
 
             col1.metric(
-                "Tempo total da simulação",
+                "Tempo total da execução",
                 f"{tempo_simulacao:.4f} s",
+                help=(
+                    "Tempo completo de execução do RuFaS, "
+                    "independentemente do período comparado."
+                ),
             )
 
             col2.metric(
-                "Tempo exclusivo da otimização",
+                "Tempo de otimização comparável",
                 f"{tempo_otimizacao:.4f} s",
+                help=(
+                    "Tempo acumulado da rotina de otimização "
+                    "considerando somente os dias em comum."
+                ),
             )
 
             col3, col4 = st.columns(2)
@@ -67,13 +76,16 @@ def exibir_indicadores_computacionais(
                 "Taxa de sucesso",
                 f"{taxa_sucesso:.2f}%",
             )
+
+
 def exibir_graficos_computacionais(
     desempenho_baias: pd.DataFrame,
     resultados: dict,
+    dias_comuns: list[int],
 ) -> None:
     """
-    Apresenta o desempenho por baia e por
-    dia da simulação.
+    Apresenta o desempenho por baia e por dia,
+    considerando somente o período comparável.
     """
 
     dados = desempenho_baias.copy()
@@ -87,7 +99,7 @@ def exibir_graficos_computacionais(
         axis=1,
     )
 
-    # Converte os tempos de segundos para milissegundos.
+    # Converte os tempos para milissegundos.
     dados["tempo_highs_ms"] = (
         dados["tempo_otimizacao_s_highs"] * 1000
     )
@@ -96,6 +108,7 @@ def exibir_graficos_computacionais(
         dados["tempo_otimizacao_s_slsqp"] * 1000
     )
 
+    # Gráfico de desempenho por baia.
     figura_baias = grafico_barras_comparativo(
         dataframe=dados,
         coluna_x="nome_baia",
@@ -120,7 +133,16 @@ def exibir_graficos_computacionais(
         "metricas_otimizacao"
     ]
 
-    # Soma todas as tentativas realizadas em cada dia.
+    # Seleciona somente os dias em comum.
+    highs = highs[
+        highs["dia"].isin(dias_comuns)
+    ].copy()
+
+    slsqp = slsqp[
+        slsqp["dia"].isin(dias_comuns)
+    ].copy()
+
+    # Soma as tentativas realizadas em cada dia.
     diario_highs = (
         highs.groupby("dia")["tempo_otimizacao"]
         .sum()
@@ -140,11 +162,14 @@ def exibir_graficos_computacionais(
 
     diario = diario.sort_values("dia")
 
+    # Apresenta os dias começando em 1.
     diario["dia_exibicao"] = diario["dia"] + 1
 
+    # Converte os tempos para milissegundos.
     diario["highs"] *= 1000
     diario["slsqp"] *= 1000
 
+    # Gráfico de desempenho diário.
     figura_diaria = grafico_comparativo(
         dataframe=diario,
         coluna_x="dia_exibicao",
@@ -160,16 +185,62 @@ def exibir_graficos_computacionais(
         use_container_width=True,
     )
 
+
 def exibir_desempenho(
     comparacoes: dict,
     resultados: dict,
 ) -> None:
     """
-    Apresenta a análise de desempenho computacional.
+    Apresenta a análise de desempenho computacional,
+    respeitando o período disponível para comparação.
     """
 
     st.subheader("Desempenho computacional")
 
+    # Identifica os dias utilizados na comparação.
+    cobertura = comparacoes["cobertura"]
+
+    dias_comuns = cobertura.loc[
+        cobertura["comparavel"],
+        "dia",
+    ].tolist()
+
+    # Verifica se ambos concluíram suas simulações.
+    simulacao_completa = all(
+        resultado["estado"] == "concluida"
+        for resultado in resultados.values()
+    )
+
+    # Recupera os dias solicitados.
+    dias_highs = resultados["highs"][
+        "dias_solicitados"
+    ]
+
+    dias_slsqp = resultados["slsqp"][
+        "dias_solicitados"
+    ]
+
+    # Verifica se os tempos totais são comparáveis.
+    tempos_totais_comparaveis = (
+        simulacao_completa
+        and dias_highs == dias_slsqp
+        and len(dias_comuns) == dias_highs
+    )
+
+    st.caption(
+        f"Período comparável: {len(dias_comuns)} dia(s)."
+    )
+
+    # Informa quando a comparação é parcial.
+    if not tempos_totais_comparaveis:
+
+        st.warning(
+            "Os métodos não concluíram integralmente "
+            "o mesmo período. Os tempos totais serão "
+            "apresentados apenas para informação."
+        )
+
+    # Apresenta os indicadores computacionais.
     exibir_indicadores_computacionais(
         comparacoes["resumos"],
         resultados,
@@ -177,7 +248,7 @@ def exibir_desempenho(
 
     st.divider()
 
-    # Recupera os tempos totais.
+    # Recupera os tempos totais de execução.
     tempo_highs = resultados["highs"][
         "execucao"
     ]["tempo_total"]
@@ -186,6 +257,7 @@ def exibir_desempenho(
         "execucao"
     ]["tempo_total"]
 
+    # Recupera os tempos de otimização comparáveis.
     dados = comparacoes["resumos"].set_index(
         "indicador"
     )
@@ -198,37 +270,73 @@ def exibir_desempenho(
         "tempo_otimizacao_s", "slsqp"
     ]
 
-    # Calcula os speedups.
-    speedup_simulacao = (
-        tempo_slsqp / tempo_highs
-    )
-
-    speedup_otimizacao = (
-        otimizacao_slsqp / otimizacao_highs
-    )
-
     col1, col2 = st.columns(2)
 
-    col1.metric(
-        "Speedup da simulação",
-        f"{speedup_simulacao:.4f}x",
-    )
+    # Calcula o speedup total somente quando
+    # ambas as simulações forem completas.
+    if (
+        tempos_totais_comparaveis
+        and tempo_highs > 0
+        and tempo_slsqp > 0
+    ):
 
-    col2.metric(
-        "Speedup da otimização",
-        f"{speedup_otimizacao:.4f}x",
-    )
+        speedup_simulacao = (
+            tempo_slsqp / tempo_highs
+        )
+
+        col1.metric(
+            "Speedup da simulação",
+            f"{speedup_simulacao:.4f}x",
+        )
+
+    else:
+
+        col1.metric(
+            "Speedup da simulação",
+            "Indisponível",
+        )
+
+        col1.caption(
+            "Requer simulações completas "
+            "e períodos equivalentes."
+        )
+
+    # Calcula o speedup da otimização
+    # considerando somente os dias em comum.
+    if (
+        otimizacao_highs > 0
+        and otimizacao_slsqp > 0
+    ):
+
+        speedup_otimizacao = (
+            otimizacao_slsqp / otimizacao_highs
+        )
+
+        col2.metric(
+            "Speedup da otimização",
+            f"{speedup_otimizacao:.4f}x",
+        )
+
+    else:
+
+        col2.metric(
+            "Speedup da otimização",
+            "Indisponível",
+        )
 
     st.caption(
         "Speedup superior a 1 indica menor tempo "
-        "computacional do HiGHS."
+        "computacional do HiGHS. Valores inferiores "
+        "a 1 indicam menor tempo do SLSQP."
     )
 
     st.divider()
 
+    # Apresenta os gráficos do período comparável.
     exibir_graficos_computacionais(
         comparacoes["desempenho_baias"],
         resultados,
+        dias_comuns,
     )
 
     with st.expander(

@@ -14,6 +14,7 @@ from interface.telas.alimentos import (
 
 from interface.telas.simulacao import (
     exibir_validacao_simulacao,
+    exibir_estados_simulacao,
 )
 
 # Identifica a pasta raiz do projeto.
@@ -30,6 +31,7 @@ from experimentos.executar_simulacao import (
 
 from experimentos.comparar_otimizadores import (
     comparar_simulacoes,
+    obter_dias_comuns,
 )
 
 
@@ -50,6 +52,12 @@ if "comparacoes" not in st.session_state:
 
 if "dias_simulados" not in st.session_state:
     st.session_state["dias_simulados"] = None
+
+if "dias_solicitados" not in st.session_state:
+    st.session_state["dias_solicitados"] = None
+
+if "erro_comparacao" not in st.session_state:
+    st.session_state["erro_comparacao"] = None
 
 # Menu lateral da aplicação.
 st.sidebar.title("RuFaS")
@@ -132,43 +140,71 @@ elif pagina == "Simulação":
 
     st.title("Configuração da simulação")
 
-    dias = st.number_input(
-        "Quantidade de dias",
-        min_value=1,
-        max_value=365,
-        value=3,
-        step=1,
-    )
-
-    st.write("Padrão nutricional: NRC")
-
-    st.write("Métodos de otimização: HiGHS e SLSQP")
-
-    st.divider()
-
-    # Valida a configuração alimentar.
-    simulacao_autorizada = (
-        exibir_validacao_simulacao()
-    )
-
-    configuracao_alimentos = st.session_state[
-        "configuracao_alimentos"
-    ]
-
-    st.info(
-        f"A simulação utilizará os "
-        f"{len(configuracao_alimentos['feeds'])} "
-        "alimentos configurados na propriedade, "
-        "com seus respectivos preços e "
-        "ingredientes permitidos por categoria animal."
-    )
-
     st.caption(
-        "Nesta versão, as quantidades em estoque "
-        "ainda não influenciam a otimização."
+        "Configure os parâmetros do experimento "
+        "e valide a configuração alimentar."
     )
 
+    # Divide a configuração em duas colunas.
+    coluna_config, coluna_validacao = st.columns(2)
+
+    # COLUNA ESQUERDA: parâmetros da simulação.
+    with coluna_config:
+
+        with st.container(border=True):
+
+            st.subheader("Parâmetros da simulação")
+
+            dias = st.number_input(
+                "Quantidade de dias",
+                min_value=1,
+                max_value=365,
+                value=3,
+                step=1,
+            )
+
+            st.divider()
+
+            st.caption("Padrão nutricional")
+
+            st.markdown("**NRC**")
+
+            st.caption("Métodos de otimização")
+
+            st.markdown(
+                "**:blue[HiGHS] e :orange[SLSQP]**"
+            )
+
+    # COLUNA DIREITA: validação alimentar.
+    with coluna_validacao:
+
+        with st.container(border=True):
+
+            simulacao_autorizada = (
+                exibir_validacao_simulacao()
+            )
+
+            configuracao_alimentos = st.session_state[
+                "configuracao_alimentos"
+            ]
+
+            st.metric(
+                "Alimentos configurados",
+                len(configuracao_alimentos["feeds"]),
+            )
+
+            st.caption(
+                "A simulação utilizará os preços e "
+                "ingredientes permitidos por categoria animal."
+            )
+
+            st.caption(
+                "O estoque ainda não influencia a otimização."
+            )
+
     st.divider()
+
+    st.subheader("Execução da simulação")
 
     # Reserva um espaço para o botão.
     espaco_botao = st.empty()
@@ -190,11 +226,29 @@ elif pagina == "Simulação":
             key="simulacao_em_andamento",
         )
 
+        # Cria a barra de progresso.
+        barra_progresso = st.progress(
+            0,
+            text="Preparando simulação...",
+        )
+
         # Cria o painel de acompanhamento.
         status = st.status(
             "Executando simulação...",
             expanded=True,
         )
+
+        # Recebe as notificações enviadas pelo backend.
+        def atualizar_progresso(
+            mensagem: str,
+            progresso: int,
+        ) -> None:
+
+            # Atualiza a barra de progresso.
+            barra_progresso.progress(
+                progresso,
+                text=f"{progresso}% — {mensagem}",
+            )
 
         try:
 
@@ -202,13 +256,12 @@ elif pagina == "Simulação":
                 "Configuração alimentar validada."
             )
 
-            status.write(
-                f"Preparando simulação de {int(dias)} dias."
-            )
-
-            status.write(
-                "Executando os otimizadores HiGHS e SLSQP."
-            )
+            # Limpa os resultados da execução anterior.
+            st.session_state["resultados"] = None
+            st.session_state["comparacoes"] = None
+            st.session_state["dias_simulados"] = None
+            st.session_state["dias_solicitados"] = int(dias)
+            st.session_state["erro_comparacao"] = None
 
             # Executa os dois métodos.
             resultados = executar_experimento(
@@ -216,48 +269,133 @@ elif pagina == "Simulação":
                 configuracao_alimentos=(
                     configuracao_alimentos
                 ),
+                callback_progresso=atualizar_progresso,
             )
 
-            status.write(
-                "Execução dos otimizadores concluída."
-            )
+            # Preserva os resultados individuais antes
+            # de tentar realizar qualquer comparação.
+            st.session_state["resultados"] = resultados
 
-            # Recupera os resultados individuais.
             highs = resultados["highs"]["simulacao"]
 
             slsqp = resultados["slsqp"]["simulacao"]
 
-            status.write(
-                "Comparando os resultados obtidos."
+            comparacoes = None
+
+            # Verifica se os dois métodos possuem
+            # resultados disponíveis para comparação.
+            if (
+                resultados["highs"]["estado"]
+                in ("concluida", "parcial")
+                and resultados["slsqp"]["estado"]
+                in ("concluida", "parcial")
+                and highs is not None
+                and slsqp is not None
+            ):
+
+                try:
+
+                    dias_comuns = obter_dias_comuns(
+                        highs,
+                        slsqp,
+                    )
+
+                    if dias_comuns:
+
+                        atualizar_progresso(
+                            f"Comparando {len(dias_comuns)} "
+                            "dia(s) em comum.",
+                            97,
+                        )
+
+                        comparacoes = comparar_simulacoes(
+                            highs,
+                            slsqp,
+                        )
+
+                        st.session_state["comparacoes"] = (
+                            comparacoes
+                        )
+
+                        st.session_state["dias_simulados"] = (
+                            len(dias_comuns)
+                        )
+
+                    else:
+
+                        st.session_state["erro_comparacao"] = (
+                            "Não existem dias em comum "
+                            "entre os métodos."
+                        )
+
+                except Exception as erro:
+
+                    # Uma falha na comparação não elimina
+                    # os resultados individuais.
+                    st.session_state["erro_comparacao"] = (
+                        f"{type(erro).__name__}: {erro}"
+                    )
+
+            else:
+
+                st.session_state["erro_comparacao"] = (
+                    "Um ou ambos os métodos não possuem "
+                    "resultados válidos para comparação."
+                )
+
+            # Identifica o estado geral do experimento.
+            simulacao_completa = all(
+                resultado["estado"] == "concluida"
+                for resultado in resultados.values()
             )
 
-            # Gera as comparações.
-            comparacoes = comparar_simulacoes(
-                highs,
-                slsqp,
+            atualizar_progresso(
+                "Processamento do experimento finalizado.",
+                100,
             )
 
-            # Armazena os resultados na sessão.
-            st.session_state["resultados"] = resultados
+            # Atualiza o painel conforme o resultado.
+            if comparacoes is not None:
 
-            st.session_state["comparacoes"] = comparacoes
+                if simulacao_completa:
 
-            st.session_state["dias_simulados"] = int(dias)
+                    status.update(
+                        label="Simulação concluída com sucesso!",
+                        state="complete",
+                        expanded=True,
+                    )
 
-            status.write(
-                "Resultados armazenados com sucesso."
-            )
+                else:
 
-            # Atualiza o painel para concluído.
-            status.update(
-                label="Simulação concluída com sucesso!",
-                state="complete",
-                expanded=True,
-            )
+                    status.update(
+                        label="Simulação finalizada parcialmente.",
+                        state="complete",
+                        expanded=True,
+                    )
+
+                    status.warning(
+                        "A comparação utiliza somente "
+                        "os dias disponíveis nos dois métodos."
+                    )
+
+            else:
+
+                status.update(
+                    label="Execução finalizada sem comparação.",
+                    state="error",
+                    expanded=True,
+                )
+
+                status.warning(
+                    st.session_state["erro_comparacao"]
+                )
 
         except Exception as erro:
 
-            # Atualiza o painel para indicar falha.
+            status.write(
+                f"Execução interrompida: {erro}"
+            )
+
             status.update(
                 label="Falha durante a simulação.",
                 state="error",
@@ -272,7 +410,6 @@ elif pagina == "Simulação":
 
         finally:
 
-            # Libera o espaço do botão bloqueado.
             espaco_botao.empty()
 
             espaco_botao.button(
@@ -281,20 +418,91 @@ elif pagina == "Simulação":
                 on_click=lambda: None,
             )
 
-    # Disponibiliza os últimos resultados concluídos.
-    if st.session_state.get("comparacoes") is not None:
+    # Apresenta os resultados da última execução.
+    resultados = st.session_state.get("resultados")
+
+    if resultados is not None:
 
         st.divider()
 
-        st.caption(
-            "Resultados da última simulação "
-            "concluída disponíveis."
+        # Apresenta os estados individuais.
+        exibir_estados_simulacao(resultados)
+
+        comparacoes = st.session_state.get(
+            "comparacoes"
         )
 
-        st.write(
-            f"Dias simulados: "
-            f"{st.session_state['dias_simulados']}"
+        erro_comparacao = st.session_state.get(
+            "erro_comparacao"
         )
+
+        if comparacoes is not None:
+
+            dias_comparados = st.session_state[
+                "dias_simulados"
+            ]
+
+            dias_solicitados = st.session_state[
+                "dias_solicitados"
+            ]
+
+            if dias_comparados == dias_solicitados:
+
+                st.success(
+                    "Comparação completa disponível."
+                )
+
+            else:
+
+                st.warning(
+                    f"Comparação parcial: "
+                    f"{dias_comparados} de "
+                    f"{dias_solicitados} dias solicitados."
+                )
+
+            # Apresenta a cobertura da comparação.
+            with st.expander("Disponibilidade diária"):
+
+                cobertura = (
+                    comparacoes["cobertura"].copy()
+                )
+
+                # Inclui também os dias ausentes
+                # nos dois métodos.
+                cobertura = (
+                    cobertura.set_index("dia")
+                    .reindex(
+                        range(dias_solicitados),
+                        fill_value=False,
+                    )
+                    .reset_index()
+                )
+
+                cobertura["dia"] += 1
+
+                cobertura = cobertura.rename(
+                    columns={
+                        "dia": "Dia",
+                        "disponivel_highs": "HiGHS",
+                        "disponivel_slsqp": "SLSQP",
+                        "comparavel": "Comparável",
+                    }
+                )
+
+                st.dataframe(
+                    cobertura,
+                    hide_index=True,
+                )
+
+        else:
+
+            st.warning(
+                "Comparação indisponível."
+            )
+
+            if erro_comparacao is not None:
+
+                st.caption(erro_comparacao)
 
         # Navegação para a página de resultados.
         def ir_para_resultados():
@@ -303,12 +511,23 @@ elif pagina == "Simulação":
                 "Resultados"
             )
 
-        st.button(
-            "Visualizar resultados →",
-            type="primary",
-            on_click=ir_para_resultados,
-            key="botao_resultados_simulacao",
-        )
+            # Verifica se existem resultados individuais.
+            possui_resultados = any(
+                resultado["estado"] in (
+                    "concluida",
+                    "parcial",
+                )
+                and resultado["simulacao"] is not None
+                for resultado in resultados.values()
+            )
+
+            st.button(
+                "Visualizar resultados →",
+                type="primary",
+                on_click=ir_para_resultados,
+                key="botao_resultados_simulacao",
+                disabled=not possui_resultados,
+            )
 
 elif pagina == "Resultados":
 

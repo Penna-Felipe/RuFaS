@@ -108,3 +108,96 @@ def exibir_validacao_simulacao() -> bool:
     )
 
     return True
+
+def exibir_estados_simulacao(
+    resultados: dict,
+) -> None:
+    """
+    Apresenta o estado individual das simulações
+    realizadas pelos dois otimizadores.
+    """
+
+    st.subheader("Resultado da execução")
+
+    col_highs, col_slsqp = st.columns(2)
+
+    metodos = [
+        ("highs", "HiGHS", "blue", col_highs),
+        ("slsqp", "SLSQP", "orange", col_slsqp),
+    ]
+
+    for metodo, nome, cor, coluna in metodos:
+
+        resultado = resultados[metodo]
+
+        estado = resultado["estado"]
+
+        dias_solicitados = resultado["dias_solicitados"]
+
+        dias_obtidos = resultado["dias_obtidos"]
+
+        execucao = resultado["execucao"]
+
+        with coluna:
+
+            with st.container(border=True):
+
+                st.markdown(
+                    f"### :{cor}[{nome}]"
+                )
+
+                # Apresenta o estado da simulação.
+                if estado == "concluida":
+
+                    st.success("Simulação concluída")
+
+                elif estado == "parcial":
+
+                    st.warning("Simulação parcial")
+
+                else:
+
+                    st.error("Falha na simulação")
+
+                # Apresenta a quantidade de dias.
+                if dias_obtidos is not None:
+
+                    st.metric(
+                        "Dias disponíveis",
+                        f"{dias_obtidos}/{dias_solicitados}",
+                    )
+
+                    percentual = min(
+                        dias_obtidos / dias_solicitados,
+                        1.0,
+                    )
+
+                    st.progress(percentual)
+
+                else:
+
+                    st.metric(
+                        "Dias disponíveis",
+                        "Indeterminado",
+                    )
+
+                # Apresenta o tempo total de execução.
+                if execucao is not None:
+
+                    st.metric(
+                        "Tempo total de execução",
+                        f"{execucao['tempo_total']:.2f} s",
+                    )
+
+                else:
+
+                    st.caption(
+                        "Tempo de execução indisponível."
+                    )
+
+                # Disponibiliza informações adicionais.
+                if resultado["erro"] is not None:
+
+                    with st.expander("Detalhes da ocorrência"):
+
+                        st.write(resultado["erro"])

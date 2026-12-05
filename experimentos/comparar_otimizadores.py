@@ -7,8 +7,9 @@ from experimentos.extrair_resultados import (
     gerar_resumo_simulacao,
     resumir_otimizacao_por_baia,
     validar_metricas_otimizacao,
+    obter_dias_simulados,
+    filtrar_simulacao_por_dias,
 )
-
 def comparar_resumos(
     highs: dict[str, pd.DataFrame],
     slsqp: dict[str, pd.DataFrame]
@@ -466,55 +467,205 @@ def comparar_desempenho_por_baia(
         .reset_index(drop=True)
     )
 
-def comparar_simulacoes(
+def obter_dias_comuns(
     highs: dict[str, pd.DataFrame],
-    slsqp: dict[str, pd.DataFrame]
-) -> dict[str, pd.DataFrame]:
+    slsqp: dict[str, pd.DataFrame],
+) -> list[int]:
     """
-    Reúne todas as comparações entre as simulações
-    realizadas com HiGHS e SLSQP.
+    Identifica os dias disponíveis nos resultados
+    dos dois otimizadores.
+
+    Retorna os dias em comum em ordem crescente.
     """
 
+    dias_highs = set(
+        obter_dias_simulados(highs)
+    )
+
+    dias_slsqp = set(
+        obter_dias_simulados(slsqp)
+    )
+
+    # Calcula a interseção entre os dias.
+    dias_comuns = sorted(
+        dias_highs.intersection(dias_slsqp)
+    )
+
+    return dias_comuns
+
+def validar_cobertura_diaria(
+    simulacao: dict[str, pd.DataFrame],
+    dias: list[int],
+    metodo: str,
+) -> None:
+    """
+    Verifica se os principais resultados diários
+    estão disponíveis no período analisado.
+    """
+
+    dias_esperados = set(dias)
+
+    tabelas_diarias = [
+        "producao",
+        "animais",
+        "dietas",
+        "custos",
+        "custos_baias",
+        "custos_rebanho",
+        "exigencias",
+        "oferta",
+        "avaliacao",
+        "validacao",
+        "balanco",
+    ]
+
+    for nome in tabelas_diarias:
+
+        dataframe = simulacao[nome]
+
+        dias_encontrados = set(
+            dataframe["dia"].unique()
+        )
+
+        if dias_encontrados != dias_esperados:
+
+            faltantes = sorted(
+                dias_esperados - dias_encontrados
+            )
+
+            raise ValueError(
+                f"{metodo}: cobertura incompatível "
+                f"na tabela '{nome}'. "
+                f"Dias ausentes: {faltantes}."
+            )
+
+def comparar_simulacoes(
+    highs: dict[str, pd.DataFrame],
+    slsqp: dict[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+    """
+    Reúne todas as comparações entre HiGHS e SLSQP.
+
+    Utiliza somente os dias disponíveis nos dois
+    métodos, preservando os resultados originais.
+    """
+
+    # Identifica os dias de cada simulação.
+    dias_highs = obter_dias_simulados(highs)
+
+    dias_slsqp = obter_dias_simulados(slsqp)
+
+    # Identifica o período comparável.
+    dias_comuns = obter_dias_comuns(
+        highs,
+        slsqp,
+    )
+
+    if not dias_comuns:
+
+        raise ValueError(
+            "Não existem dias em comum "
+            "entre as duas simulações."
+        )
+
+    # Cria uma tabela com a disponibilidade diária.
+    todos_dias = sorted(
+        set(dias_highs) | set(dias_slsqp)
+    )
+
+    cobertura = pd.DataFrame([
+        {
+            "dia": dia,
+            "disponivel_highs": dia in dias_highs,
+            "disponivel_slsqp": dia in dias_slsqp,
+            "comparavel": dia in dias_comuns,
+        }
+        for dia in todos_dias
+    ])
+
+    # Cria cópias contendo somente os dias em comum.
+    highs = filtrar_simulacao_por_dias(
+        highs,
+        dias_comuns,
+    )
+
+    slsqp = filtrar_simulacao_por_dias(
+        slsqp,
+        dias_comuns,
+    )
+
+    # Valida a cobertura dos resultados diários.
+    validar_cobertura_diaria(
+        highs,
+        dias_comuns,
+        "HiGHS",
+    )
+
+    validar_cobertura_diaria(
+        slsqp,
+        dias_comuns,
+        "SLSQP",
+    )
+
+    # Valida as métricas computacionais.
     validar_metricas_otimizacao(
         highs["metricas_otimizacao"],
-        backend_esperado="highs"
+        backend_esperado="highs",
     )
 
     validar_metricas_otimizacao(
         slsqp["metricas_otimizacao"],
-        backend_esperado="slsqp"
+        backend_esperado="slsqp",
     )
 
-    resumos = comparar_resumos(highs, slsqp)
+    # Gera os indicadores acumulados.
+    resumos = comparar_resumos(
+        highs,
+        slsqp,
+    )
 
+    # Compara os resultados diários.
     resultados_diarios = comparar_resultados_diarios(
-        highs, slsqp
+        highs,
+        slsqp,
     )
 
+    # Compara os custos por baia.
     custos_baias = comparar_custos_por_baia(
-        highs, slsqp
+        highs,
+        slsqp,
     )
 
-    dietas = comparar_dietas(highs, slsqp)
+    # Compara a composição das dietas.
+    dietas = comparar_dietas(
+        highs,
+        slsqp,
+    )
 
     ingredientes = resumir_diferencas_por_ingrediente(
         dietas
     )
 
+    # Compara os resultados nutricionais.
     balanco = comparar_balanco_nutricional(
-        highs, slsqp
+        highs,
+        slsqp,
     )
 
     avaliacao = comparar_avaliacao_nutricional(
-        highs, slsqp
+        highs,
+        slsqp,
     )
 
     validacao = comparar_validacao_nutricional(
-        highs, slsqp
+        highs,
+        slsqp,
     )
 
+    # Compara o desempenho computacional.
     desempenho_baias = comparar_desempenho_por_baia(
-    highs, slsqp
+        highs,
+        slsqp,
     )
 
     return {
@@ -527,105 +678,69 @@ def comparar_simulacoes(
         "avaliacao": avaliacao,
         "validacao": validacao,
         "desempenho_baias": desempenho_baias,
+        "cobertura": cobertura,
     }
 
 def calcular_speedup_otimizacao(
     highs: dict[str, pd.DataFrame],
-    slsqp: dict[str, pd.DataFrame]
+    slsqp: dict[str, pd.DataFrame],
 ) -> float:
     """
-    Calcula o speedup considerando o tempo acumulado
-    de todas as tentativas de otimização.
+    Calcula o speedup da otimização considerando
+    somente os dias disponíveis nos dois métodos.
     """
 
+    dias_comuns = obter_dias_comuns(
+        highs,
+        slsqp,
+    )
+
+    if not dias_comuns:
+
+        raise ValueError(
+            "Não existem dias em comum "
+            "para calcular o speedup."
+        )
+
+    metricas_highs = highs["metricas_otimizacao"]
+
+    metricas_slsqp = slsqp["metricas_otimizacao"]
+
+    # Seleciona as tentativas do período comum.
+    metricas_highs = metricas_highs[
+        metricas_highs["dia"].isin(dias_comuns)
+    ]
+
+    metricas_slsqp = metricas_slsqp[
+        metricas_slsqp["dia"].isin(dias_comuns)
+    ]
+
+    # Valida as métricas dos dois métodos.
+    validar_metricas_otimizacao(
+        metricas_highs,
+        backend_esperado="highs",
+    )
+
+    validar_metricas_otimizacao(
+        metricas_slsqp,
+        backend_esperado="slsqp",
+    )
+
+    # Calcula os tempos acumulados.
     tempo_highs = (
-        highs["metricas_otimizacao"]
-        ["tempo_otimizacao"].sum()
+        metricas_highs["tempo_otimizacao"].sum()
     )
 
     tempo_slsqp = (
-        slsqp["metricas_otimizacao"]
-        ["tempo_otimizacao"].sum()
+        metricas_slsqp["tempo_otimizacao"].sum()
     )
 
     if tempo_highs <= 0:
+
         raise ValueError(
             "Tempo de otimização do HiGHS inválido."
         )
 
-    return float(tempo_slsqp / tempo_highs)
-
-if __name__ == "__main__":
-
-    pasta_resultados = Path("output/CSVs")
-
-    caminho_json = Path(
-        "input/data/feed/experiment_nrc_feed.json"
-    )
-
-    csv_highs = max(
-        pasta_resultados.glob("experiment_nrc_highs*.csv"),
-        key=lambda arquivo: arquivo.stat().st_mtime
-    )
-
-    csv_slsqp = max(
-        pasta_resultados.glob("experiment_nrc_slsqp*.csv"),
-        key=lambda arquivo: arquivo.stat().st_mtime
-    )
-
-    # Extração dos resultados.
-    highs = extrair_simulacao(csv_highs, caminho_json)
-    slsqp = extrair_simulacao(csv_slsqp, caminho_json)
-
-    # Comparação completa.
-    comparacoes = comparar_simulacoes(highs, slsqp)
-
-    print("\n--- COMPARAÇÕES GERADAS ---")
-
-    for nome, dataframe in comparacoes.items():
-        print(f"{nome}: {dataframe.shape}")
-
-    print("\n--- RESUMO COMPARATIVO ---")
-
-    print(
-        comparacoes["resumos"].to_string(
-            index=False,
-            float_format=lambda valor: f"{valor:.4f}"
-        )
-    )
-
-    print("\n--- VALIDAÇÃO NUTRICIONAL ---")
-
-    print(
-        comparacoes["validacao"].to_string(
-            index=False
-        )
-    )
-
-    print("\n--- DESEMPENHO COMPUTACIONAL POR BAIA ---")
-
-    colunas = [
-        "categoria",
-        "total_tentativas_highs",
-        "total_tentativas_slsqp",
-        "tempo_otimizacao_s_highs",
-        "tempo_otimizacao_s_slsqp",
-        "speedup",
-    ]
-
-    print(
-        comparacoes["desempenho_baias"][colunas]
-        .to_string(
-            index=False,
-            float_format=lambda valor: f"{valor:.6f}"
-        )
-    )
-
-    speedup = calcular_speedup_otimizacao(
-        highs, slsqp
-    )
-
-    print(
-        f"\nSpeedup geral da otimização: "
-        f"{speedup:.6f}x"
+    return float(
+        tempo_slsqp / tempo_highs
     )

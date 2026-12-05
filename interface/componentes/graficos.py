@@ -1,5 +1,6 @@
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.colors import qualitative
 
 
 COR_HIGHS = "#2563eb"
@@ -283,3 +284,165 @@ def grafico_barras_horizontal(
     )
 
     return aplicar_estilo_padrao(figura)
+
+def gerar_cores_categorias(
+    categorias: list[str],
+) -> dict[str, str]:
+    """
+    Associa uma cor a cada categoria.
+
+    Permite manter as mesmas cores para os
+    ingredientes em diferentes gráficos.
+    """
+
+    paleta = qualitative.Dark24
+
+    categorias_unicas = list(
+        dict.fromkeys(categorias)
+    )
+
+    return {
+        categoria: paleta[indice % len(paleta)]
+        for indice, categoria in enumerate(
+            categorias_unicas
+        )
+    }
+
+def grafico_rosca(
+    dataframe: pd.DataFrame,
+    coluna_categoria: str,
+    coluna_valor: str,
+    coluna_quantidade: str,
+    titulo: str,
+    cores: dict[str, str],
+) -> go.Figure:
+    """
+    Cria um gráfico de rosca representando
+    a participação de cada ingrediente
+    no custo total da dieta.
+    """
+
+    # Calcula o custo total da dieta.
+    total = dataframe[coluna_valor].sum()
+
+    # Ingredientes sem custo não possuem
+    # participação percentual no gráfico.
+    dados = dataframe[
+        dataframe[coluna_valor] > 0
+    ].copy()
+
+    figura = go.Figure()
+
+    # Adiciona as fatias da rosca.
+    if not dados.empty:
+
+        figura.add_trace(
+            go.Pie(
+                labels=dados[coluna_categoria],
+                values=dados[coluna_valor],
+
+                # Define o tamanho do espaço central.
+                hole=0.65,
+
+                # Preserva a ordem dos ingredientes.
+                sort=False,
+
+                direction="clockwise",
+
+                # Apresenta os percentuais nas fatias.
+                textinfo="percent",
+                textposition="inside",
+
+                # Aplica as cores dos ingredientes.
+                marker=dict(
+                    colors=[
+                        cores[categoria]
+                        for categoria in
+                        dados[coluna_categoria]
+                    ],
+                    line=dict(
+                        color="#FFFFFF",
+                        width=2,
+                    ),
+                ),
+
+                # Informações adicionais.
+                customdata=dados[
+                    coluna_quantidade
+                ].to_numpy(),
+
+                # Informações ao passar o mouse.
+                hovertemplate=(
+                    "<b>%{label}</b><br><br>"
+                    "Custo diário: %{value:.4f}<br>"
+                    "Participação: %{percent:.2%}<br>"
+                    "Matéria seca: %{customdata:.4f} kg"
+                    "<extra></extra>"
+                ),
+            )
+        )
+
+    # Apresenta o custo total no centro.
+    figura.add_annotation(
+        x=0.5,
+        y=0.5,
+        xref="paper",
+        yref="paper",
+        text=(
+            f"<b>{total:.2f}</b><br>"
+            "<span style='font-size:12px'>"
+            "Custo diário</span>"
+        ),
+        showarrow=False,
+        font=dict(
+            size=26,
+            color="#1E293B",
+        ),
+    )
+
+    figura.update_layout(
+        title=dict(
+            text=titulo,
+            x=0.5,
+            xanchor="center",
+        ),
+
+        height=430,
+
+        paper_bgcolor="#FFFFFF",
+
+        font=dict(
+            family="Arial",
+            size=13,
+            color="#334155",
+        ),
+
+        legend=dict(
+            orientation="h",
+            x=0.5,
+            xanchor="center",
+            y=-0.15,
+            yanchor="top",
+            font=dict(size=11),
+        ),
+
+        margin=dict(
+            l=20,
+            r=20,
+            t=60,
+            b=100,
+        ),
+
+        hoverlabel=dict(
+            bgcolor="white",
+            font_size=13,
+            font_color="#1E293B",
+        ),
+
+        uniformtext=dict(
+            minsize=10,
+            mode="hide",
+        ),
+    )
+
+    return figura

@@ -18,6 +18,18 @@ from interface.telas.desempenho import (
     exibir_desempenho,
 )
 
+from interface.telas.resultados_individuais import (
+    METODOS,
+    exibir_visao_geral_individual,
+    exibir_dietas_individuais,
+    exibir_nutricao_individual,
+    exibir_desempenho_individual,
+)
+
+from interface.telas.simulacao import (
+    exibir_estados_simulacao,
+)
+
 def exibir_indicadores(
     resumo: pd.DataFrame
 ) -> None:
@@ -152,27 +164,31 @@ def exibir_graficos_gerais(
         use_container_width=True,
     )
 
-def exibir_resultados():
+def exibir_resultados_comparativos(
+    comparacoes: dict,
+    resultados: dict,
+) -> None:
+    """
+    Apresenta a comparação entre os otimizadores
+    considerando somente os dias em comum.
+    """
 
-    st.title("Resultados da simulação")
+    dias_comparados = st.session_state["dias_simulados"]
 
-    comparacoes = st.session_state["comparacoes"]
-
-    if comparacoes is None:
-
-        st.warning(
-            "Nenhuma simulação foi executada."
-        )
-
-        return
-
-    dias = st.session_state["dias_simulados"]
+    dias_solicitados = st.session_state["dias_solicitados"]
 
     st.caption(
-        f"Período simulado: {dias} dias | NRC"
+        f"Período comparado: {dias_comparados} "
+        f"de {dias_solicitados} dias | NRC"
     )
 
-    # Separa os resultados em abas.
+    if dias_comparados < dias_solicitados:
+
+        st.warning(
+            "Comparação parcial. Os indicadores "
+            "consideram somente os dias em comum."
+        )
+
     geral, dietas, nutricao, desempenho = st.tabs([
         "Visão geral",
         "Dietas",
@@ -192,14 +208,14 @@ def exibir_resultados():
             comparacoes["resultados_diarios"]
         )
 
-    with st.expander(
-        "Visualizar tabela comparativa completa"
-    ):
+        with st.expander(
+            "Visualizar tabela comparativa completa"
+        ):
 
-        st.dataframe(
-            comparacoes["resumos"],
-            hide_index=True,
-        )
+            st.dataframe(
+                comparacoes["resumos"],
+                hide_index=True,
+            )
 
     with dietas:
 
@@ -218,5 +234,194 @@ def exibir_resultados():
 
         exibir_desempenho(
             comparacoes,
-            st.session_state["resultados"],
+            resultados,
+        )
+
+def exibir_resultado_individual(
+    resultado: dict,
+    metodo: str,
+) -> None:
+    """
+    Organiza as abas de visualização dos
+    resultados de um único otimizador.
+    """
+
+    simulacao = resultado["simulacao"]
+
+    configuracao = METODOS[metodo]
+
+    nome = configuracao["nome"]
+
+    cor = configuracao["cor_streamlit"]
+
+    st.subheader(
+        f"Resultados individuais — :{cor}[{nome}]"
+    )
+
+    if simulacao is None:
+
+        st.warning(
+            "Nenhum resultado disponível "
+            "para este otimizador."
+        )
+
+        return
+
+    dias_obtidos = resultado["dias_obtidos"]
+
+    dias_solicitados = resultado["dias_solicitados"]
+
+    st.caption(
+        f"Período disponível: {dias_obtidos} "
+        f"de {dias_solicitados} dias | NRC"
+    )
+
+    # Informa quando a simulação é parcial.
+    if resultado["estado"] == "parcial":
+
+        st.warning(
+            "Simulação parcial. Os indicadores "
+            "consideram somente os resultados disponíveis."
+        )
+
+    geral, dietas, nutricao, desempenho = st.tabs([
+        "Visão geral",
+        "Dietas",
+        "Nutrição",
+        "Desempenho",
+    ])
+
+    with geral:
+
+        exibir_visao_geral_individual(
+            simulacao,
+            metodo,
+        )
+
+    with dietas:
+
+        exibir_dietas_individuais(
+            simulacao,
+            metodo,
+        )
+
+    with nutricao:
+
+        exibir_nutricao_individual(
+            simulacao,
+            metodo,
+        )
+
+    with desempenho:
+
+        exibir_desempenho_individual(
+            simulacao,
+            resultado,
+            metodo,
+        )
+
+def exibir_resultados() -> None:
+    """
+    Controla a apresentação dos resultados
+    comparativos e individuais das simulações.
+    """
+
+    st.title("Resultados da simulação")
+
+    resultados = st.session_state.get(
+        "resultados"
+    )
+
+    comparacoes = st.session_state.get(
+        "comparacoes"
+    )
+
+    # Verifica se existe uma execução anterior.
+    if resultados is None:
+
+        st.warning(
+            "Nenhuma simulação foi executada."
+        )
+
+        return
+
+    # Apresenta os estados individuais.
+    with st.expander(
+        "Estado das simulações",
+        expanded=False,
+    ):
+
+        exibir_estados_simulacao(resultados)
+
+    # Define os modos de visualização disponíveis.
+    opcoes = {}
+
+    if comparacoes is not None:
+
+        opcoes["comparacao"] = "Comparação"
+
+    # Adiciona os métodos com resultados válidos.
+    for metodo in ["highs", "slsqp"]:
+
+        resultado = resultados[metodo]
+
+        if (
+            resultado["estado"] in (
+                "concluida",
+                "parcial",
+            )
+            and resultado["simulacao"] is not None
+        ):
+
+            opcoes[metodo] = METODOS[metodo]["nome"]
+
+    # Informa quando não existe comparação.
+    if comparacoes is None:
+
+        st.warning(
+            "Comparação entre os métodos indisponível."
+        )
+
+        erro = st.session_state.get(
+            "erro_comparacao"
+        )
+
+        if erro:
+
+            st.caption(erro)
+
+    # Verifica se existe algum resultado visualizável.
+    if not opcoes:
+
+        st.error(
+            "Nenhum dos métodos retornou "
+            "resultados válidos para análise."
+        )
+
+        return
+
+    # Seleciona o modo de visualização.
+    modo = st.radio(
+        "Modo de visualização",
+        options=list(opcoes),
+        format_func=lambda valor: opcoes[valor],
+        horizontal=True,
+        key="modo_visualizacao_resultados",
+    )
+
+    st.divider()
+
+    # Direciona para a visualização selecionada.
+    if modo == "comparacao":
+
+        exibir_resultados_comparativos(
+            comparacoes,
+            resultados,
+        )
+
+    else:
+
+        exibir_resultado_individual(
+            resultados[modo],
+            modo,
         )

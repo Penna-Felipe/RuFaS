@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from copy import deepcopy
+from collections.abc import Callable
 
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -238,20 +239,63 @@ def configurar_alimentos(
             allow_nan=False,
         )
 
+def notificar_progresso(
+    mensagem: str,
+    progresso: int,
+    callback_progresso: Callable[[str, int], None] | None = None,
+) -> None:
+    """
+    Comunica uma etapa da execução experimental.
+
+    Parâmetros:
+        mensagem:
+            Descrição da etapa executada.
+
+        progresso:
+            Percentual de conclusão das etapas.
+
+        callback_progresso:
+            Função opcional responsável por receber
+            as informações de progresso.
+    """
+
+    # Mantém o acompanhamento pelo terminal.
+    print(
+        f"[{progresso}%] {mensagem}",
+        flush=True,
+    )
+
+    # Comunica o progresso à interface, caso exista.
+    if callback_progresso is not None:
+
+        callback_progresso(
+            mensagem,
+            progresso,
+        )
+
 def executar_experimento(
     dias: int,
     configuracao_alimentos: dict | None = None,
+    callback_progresso: Callable[[str, int], None] | None = None,
 ) -> dict:
     """
     Executa os dois otimizadores sob as mesmas
     condições experimentais.
 
-    Permite utilizar a configuração alimentar
-    padrão ou uma configuração personalizada.
+    Cada otimizador possui um estado independente:
+        - concluida;
+        - parcial;
+        - falha.
 
-    Retorna os resultados extraídos, os tempos
-    de execução e a configuração alimentar utilizada.
+    Preserva os resultados disponíveis mesmo
+    quando um dos métodos apresenta problemas.
     """
+
+    notificar_progresso(
+        "Preparando a configuração experimental.",
+        0,
+        callback_progresso,
+    )
 
     # Preserva os arquivos originais.
     config_original = (
@@ -262,7 +306,7 @@ def executar_experimento(
         CAMINHO_ALIMENTOS_NRC.read_bytes()
     )
 
-    # Define a configuração alimentar da simulação.
+    # Define a configuração alimentar utilizada.
     if configuracao_alimentos is None:
 
         configuracao_utilizada = json.loads(
@@ -285,54 +329,163 @@ def executar_experimento(
             dias,
         )
 
+        notificar_progresso(
+            f"Duração configurada: {dias} dia(s).",
+            5,
+            callback_progresso,
+        )
+
         # Aplica a configuração alimentar.
         configurar_alimentos(
             CAMINHO_ALIMENTOS_NRC,
             configuracao_utilizada,
         )
 
-        # Executa os dois otimizadores.
-        for otimizador in ["highs", "slsqp"]:
+        notificar_progresso(
+            "Configuração alimentar aplicada.",
+            10,
+            callback_progresso,
+        )
 
-            print(
-                f"\n--- EXECUTANDO {otimizador.upper()} ---",
-                flush=True,
+        # Executa os dois métodos independentemente.
+        for indice, otimizador in enumerate(
+            ["highs", "slsqp"]
+        ):
+
+            progresso_base = 10 + indice * 40
+
+            nome = (
+                "HiGHS"
+                if otimizador == "highs"
+                else "SLSQP"
             )
 
-            execucao = executar_otimizador(
-                otimizador
-            )
-
-            # Extrai os resultados utilizando
-            # os preços da configuração personalizada.
-            simulacao = extrair_simulacao(
-                execucao["caminho_csv"],
-                CAMINHO_ALIMENTOS_NRC,
-            )
-
-            # Confirma a quantidade de dias simulados.
-            dias_obtidos = (
-                simulacao["producao"]["dia"].nunique()
-            )
-
-            if dias_obtidos != dias:
-
-                raise RuntimeError(
-                    f"{otimizador}: esperados {dias} dias, "
-                    f"obtidos {dias_obtidos}."
-                )
-
-            resultados[otimizador] = {
-                "execucao": execucao,
-                "simulacao": simulacao,
+            # Inicializa o resultado individual.
+            resultado = {
+                "estado": "falha",
+                "dias_solicitados": dias,
+                "dias_obtidos": None,
+                "erro": None,
+                "execucao": None,
+                "simulacao": None,
                 "configuracao_alimentos": deepcopy(
                     configuracao_utilizada
                 ),
             }
 
+            resultados[otimizador] = resultado
+
+            notificar_progresso(
+                f"Iniciando simulação com {nome}.",
+                progresso_base,
+                callback_progresso,
+            )
+
+            try:
+
+                # Executa o método.
+                execucao = executar_otimizador(
+                    otimizador
+                )
+
+                resultado["execucao"] = execucao
+
+                notificar_progresso(
+                    f"{nome}: execução finalizada em "
+                    f"{execucao['tempo_total']:.2f} segundos.",
+                    progresso_base + 25,
+                    callback_progresso,
+                )
+
+                notificar_progresso(
+                    f"{nome}: extraindo resultados do CSV.",
+                    progresso_base + 25,
+                    callback_progresso,
+                )
+
+                # Extrai os resultados disponíveis.
+                simulacao = extrair_simulacao(
+                    execucao["caminho_csv"],
+                    CAMINHO_ALIMENTOS_NRC,
+                )
+
+                # Identifica os dias presentes nos resultados.
+                dias_encontrados = set(
+                    simulacao["producao"]["dia"].unique()
+                )
+
+                dias_esperados = set(range(dias))
+
+                dias_obtidos = len(dias_encontrados)
+
+                # Preserva os resultados extraídos.
+                resultado["simulacao"] = simulacao
+
+                resultado["dias_obtidos"] = dias_obtidos
+
+                # Verifica a integridade da duração.
+                if dias_encontrados == dias_esperados:
+
+                    resultado["estado"] = "concluida"
+
+                    mensagem = (
+                        f"{nome}: {dias_obtidos} dia(s) "
+                        "simulados com sucesso."
+                    )
+
+                elif (
+                    dias_encontrados
+                    and dias_encontrados < dias_esperados
+                ):
+
+                    resultado["estado"] = "parcial"
+
+                    mensagem = (
+                        f"{nome}: simulação parcial. "
+                        f"{dias_obtidos} de {dias} "
+                        "dias encontrados."
+                    )
+
+                    resultado["erro"] = mensagem
+
+                else:
+
+                    resultado["estado"] = "falha"
+
+                    mensagem = (
+                        f"{nome}: os dias encontrados "
+                        "não correspondem ao período esperado."
+                    )
+
+                    resultado["erro"] = mensagem
+
+                notificar_progresso(
+                    mensagem,
+                    progresso_base + 40,
+                    callback_progresso,
+                )
+
+            except Exception as erro:
+
+                # Registra a falha deste método,
+                # sem interromper o outro.
+                resultado["estado"] = "falha"
+
+                resultado["erro"] = (
+                    f"{type(erro).__name__}: {erro}"
+                )
+
+                notificar_progresso(
+                    f"{nome}: falha durante a execução. "
+                    f"{resultado['erro']}",
+                    progresso_base + 40,
+                    callback_progresso,
+                )
+
     finally:
 
-        # Restaura os arquivos originais.
+        # Restaura os arquivos originais,
+        # independentemente dos resultados.
         try:
 
             CAMINHO_CONFIG_NRC.write_bytes(
@@ -345,6 +498,12 @@ def executar_experimento(
                 alimentos_original
             )
 
+    notificar_progresso(
+        "Arquivos experimentais originais restaurados.",
+        95,
+        callback_progresso,
+    )
+
     return resultados
 
 if __name__ == "__main__":
@@ -352,6 +511,34 @@ if __name__ == "__main__":
     dias = int(input("Quantidade de dias: "))
 
     resultados = executar_experimento(dias)
+        # Apresenta o estado de cada simulação.
+    print("\n--- ESTADO DAS SIMULAÇÕES ---")
+
+    for metodo, resultado in resultados.items():
+
+        print(
+            f"{metodo.upper()}: "
+            f"{resultado['estado']} | "
+            f"{resultado['dias_obtidos']} de "
+            f"{resultado['dias_solicitados']} dias"
+        )
+
+        if resultado["erro"] is not None:
+
+            print(resultado["erro"])
+
+    # Impede comparações incorretas enquanto
+    # o tratamento parcial não estiver implementado.
+    if any(
+        resultado["estado"] != "concluida"
+        for resultado in resultados.values()
+    ):
+
+        print(
+            "\nComparação completa indisponível."
+        )
+
+        sys.exit(1)
 
     highs = resultados["highs"]["simulacao"]
     slsqp = resultados["slsqp"]["simulacao"]

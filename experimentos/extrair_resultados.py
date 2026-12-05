@@ -1239,6 +1239,90 @@ def gerar_resumo_simulacao(
         **resumo_computacional,
     }
 
+def obter_dias_simulados(
+    simulacao: dict[str, pd.DataFrame],
+) -> list[int]:
+    """
+    Identifica os dias disponíveis nos
+    resultados de produção da simulação.
+
+    Retorna os dias em ordem crescente.
+    """
+
+    producao = simulacao["producao"]
+
+    if producao["dia"].duplicated().any():
+
+        raise ValueError(
+            "Foram encontrados dias duplicados "
+            "nos resultados de produção."
+        )
+
+    return sorted(
+        int(dia)
+        for dia in producao["dia"].unique()
+    )
+
+def filtrar_simulacao_por_dias(
+    simulacao: dict[str, pd.DataFrame],
+    dias: list[int],
+) -> dict[str, pd.DataFrame]:
+    """
+    Cria uma cópia dos resultados da simulação,
+    considerando somente os dias selecionados.
+
+    Preserva os resultados originais.
+    """
+
+    dias_selecionados = set(dias)
+
+    if not dias_selecionados:
+
+        raise ValueError(
+            "Nenhum dia selecionado para análise."
+        )
+
+    # Identifica os dias disponíveis.
+    dias_disponiveis = set(
+        obter_dias_simulados(simulacao)
+    )
+
+    # Verifica se todos os dias solicitados existem.
+    if not dias_selecionados.issubset(
+        dias_disponiveis
+    ):
+
+        raise ValueError(
+            "Existem dias selecionados que não "
+            "estão disponíveis na simulação."
+        )
+
+    simulacao_filtrada = {}
+
+    # Filtra todos os DataFrames diários.
+    for nome, dataframe in simulacao.items():
+
+        if "dia" in dataframe.columns:
+
+            simulacao_filtrada[nome] = (
+                dataframe[
+                    dataframe["dia"].isin(
+                        dias_selecionados
+                    )
+                ]
+                .copy()
+                .reset_index(drop=True)
+            )
+
+        else:
+
+            # Preserva informações sem dimensão diária.
+            simulacao_filtrada[nome] = (
+                dataframe.copy()
+            )
+
+    return simulacao_filtrada
+
 if __name__ == "__main__":
 
     pasta_resultados = Path("output/CSVs")
