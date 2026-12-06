@@ -1,8 +1,23 @@
 import sys
 from pathlib import Path
 
+# Identifica a pasta raiz do projeto.
+RAIZ_PROJETO = Path(__file__).resolve().parents[1]
+
+# Permite importar os módulos da pasta experimentos.
+if str(RAIZ_PROJETO) not in sys.path:
+    sys.path.insert(0, str(RAIZ_PROJETO))
+
 import streamlit as st
 import streamlit.components.v1 as components
+
+from interface.telas.sensibilidade import (
+    exibir_sensibilidade,
+)
+
+from interface.servicos.alimentos import (
+    carregar_configuracao_alimentos,
+)
 
 from interface.telas.resultados import (
     exibir_resultados,
@@ -16,14 +31,6 @@ from interface.telas.simulacao import (
     exibir_validacao_simulacao,
     exibir_estados_simulacao,
 )
-
-# Identifica a pasta raiz do projeto.
-RAIZ_PROJETO = Path(__file__).resolve().parents[1]
-
-# Permite importar os módulos da pasta experimentos.
-if str(RAIZ_PROJETO) not in sys.path:
-    sys.path.insert(0, str(RAIZ_PROJETO))
-
 
 from experimentos.executar_simulacao import (
     executar_experimento,
@@ -43,7 +50,13 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Inicializa o armazenamento da sessão.
+# Inicializa a configuração alimentar da aplicação.
+if "configuracao_alimentos" not in st.session_state:
+
+    st.session_state["configuracao_alimentos"] = (
+        carregar_configuracao_alimentos()
+    )
+    
 if "resultados" not in st.session_state:
     st.session_state["resultados"] = None
 
@@ -74,7 +87,6 @@ pagina = st.sidebar.radio(
         "Alimentos",
         "Resultados",
         "Análise de sensibilidade",
-        "Estoque",
     ],
     key="pagina_navegacao",
 )
@@ -536,6 +548,14 @@ elif pagina == "Resultados":
 elif pagina == "Alimentos":
 
     exibir_alimentos()
+
+elif pagina == "Análise de sensibilidade":
+
+    exibir_sensibilidade(
+        configuracao=st.session_state[
+            "configuracao_alimentos"
+        ]
+    )
 
 # Demais páginas, que serão implementadas posteriormente.
 else:
